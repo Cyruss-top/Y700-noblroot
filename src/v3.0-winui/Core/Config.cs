@@ -12,6 +12,7 @@ internal static class Config
     public const string Slogan = "真正的一键自动化刷机Root工具";
     public const string Copyright = "Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved";
     public const string GitHubUrl = "https://github.com/Cyruss-top/Y700-noblroot";
+    public const string GitHubLatestReleasePage = "https://github.com/Cyruss-top/Y700-noblroot/releases/latest";
     public const string GitHubLatestReleaseApi = "https://api.github.com/repos/Cyruss-top/Y700-noblroot/releases/latest";
 
     // === 088 官方包下载与校验配置 ===

@@ -21,35 +21,132 @@ internal sealed class UpdateCheckResult
 
 internal static class UpdateChecker
 {
-    private static readonly HttpClient ApiClient = CreateClient(TimeSpan.FromSeconds(8));
-    private static readonly HttpClient DownloadClient = CreateClient(TimeSpan.FromMinutes(10));
+    private static readonly HttpClient ApiClient = CreateClient(TimeSpan.FromSeconds(8), allowAutoRedirect: true);
+    private static readonly HttpClient NoRedirectClient = CreateClient(TimeSpan.FromSeconds(8), allowAutoRedirect: false);
+    private static readonly HttpClient DownloadClient = CreateClient(TimeSpan.FromMinutes(10), allowAutoRedirect: true);
 
-    private static HttpClient CreateClient(TimeSpan timeout)
+    private static HttpClient CreateClient(TimeSpan timeout, bool allowAutoRedirect)
     {
-        HttpClient client = new() { Timeout = timeout };
+        HttpClientHandler handler = new() { AllowAutoRedirect = allowAutoRedirect };
+        HttpClient client = new(handler) { Timeout = timeout };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
-        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
 
     public static async Task<UpdateCheckResult> CheckLatestReleaseAsync(CancellationToken ct = default)
     {
-        UpdateCheckResult result = new();
         try
         {
-            using HttpResponseMessage resp = await ApiClient.GetAsync(Config.GitHubLatestReleaseApi, ct);
+            // 阶段 1：优先走 github.com/releases/latest 302 重定向（无 GitHub API 60次/小时 限流）
+            string? tagName = await TryGetLatestTagViaRedirectAsync(ct);
+            if (!string.IsNullOrEmpty(tagName))
+            {
+                Version? localVer = ParseVersion(Config.Version);
+                Version? remoteVer = ParseVersion(tagName);
+                bool hasUpdate = localVer != null && remoteVer != null && remoteVer > localVer;
+                string tagUrl = $"{Config.GitHubUrl}/releases/tag/{Uri.EscapeDataString(tagName)}";
+
+                if (!hasUpdate)
+                {
+                    return new UpdateCheckResult
+                    {
+                        Success = true,
+                        HasUpdate = false,
+                        LatestVersion = tagName,
+                        ReleasePageUrl = tagUrl,
+                        DownloadUrl = tagUrl
+                    };
+                }
+
+                // 阶段 2：确认有新版本后，优先查 API 获取发布说明与安装包直链；若 API 遇 403 则自动降级解析网页
+                UpdateCheckResult? apiDetail = await TryFetchApiReleaseAsync(
+                    $"https://api.github.com/repos/Cyruss-top/Y700-noblroot/releases/tags/{Uri.EscapeDataString(tagName)}",
+                    ct);
+                if (apiDetail != null && apiDetail.Success)
+                {
+                    return apiDetail;
+                }
+
+                return await BuildWebFallbackResultAsync(tagName, tagUrl, localVer!, ct);
+            }
+
+            // 若重定向未拿到 tag，再尝试一次 REST API /releases/latest 兜底
+            UpdateCheckResult? fallback = await TryFetchApiReleaseAsync(Config.GitHubLatestReleaseApi, ct);
+            if (fallback != null)
+            {
+                return fallback;
+            }
+
+            return new UpdateCheckResult
+            {
+                Success = false,
+                ErrorMessage = "无法解析最新版本信息"
+            };
+        }
+        catch (Exception ex)
+        {
+            return new UpdateCheckResult
+            {
+                Success = false,
+                ErrorMessage = ex.Message
+            };
+        }
+    }
+
+    private static async Task<string?> TryGetLatestTagViaRedirectAsync(CancellationToken ct)
+    {
+        try
+        {
+            using HttpRequestMessage req = new(HttpMethod.Get, Config.GitHubLatestReleasePage);
+            using HttpResponseMessage resp = await NoRedirectClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+
+            if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location != null)
+            {
+                string loc = resp.Headers.Location.IsAbsoluteUri
+                    ? resp.Headers.Location.ToString()
+                    : new Uri(new Uri(Config.GitHubUrl), resp.Headers.Location).ToString();
+
+                int idx = loc.LastIndexOf("/releases/tag/", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    string rawTag = loc[(idx + "/releases/tag/".Length)..].TrimEnd('/');
+                    int q = rawTag.IndexOf('?');
+                    if (q >= 0) rawTag = rawTag[..q];
+                    return Uri.UnescapeDataString(rawTag);
+                }
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private static async Task<UpdateCheckResult?> TryFetchApiReleaseAsync(string apiUrl, CancellationToken ct)
+    {
+        try
+        {
+            using HttpRequestMessage req = new(HttpMethod.Get, apiUrl);
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using HttpResponseMessage resp = await ApiClient.SendAsync(req, ct);
+
             if (resp.StatusCode == HttpStatusCode.NotFound)
             {
-                result.Success = true;
-                result.HasUpdate = false;
-                result.LatestVersion = $"V{Config.Version}";
-                return result;
+                return new UpdateCheckResult
+                {
+                    Success = true,
+                    HasUpdate = false,
+                    LatestVersion = $"V{Config.Version}"
+                };
             }
 
             if (!resp.IsSuccessStatusCode)
             {
-                result.ErrorMessage = $"GitHub 返回 HTTP {(int)resp.StatusCode}";
-                return result;
+                return new UpdateCheckResult
+                {
+                    Success = false,
+                    ErrorMessage = $"GitHub 返回 HTTP {(int)resp.StatusCode}"
+                };
             }
 
             string json = await resp.Content.ReadAsStringAsync(ct);
@@ -84,44 +181,116 @@ internal static class UpdateChecker
             Version? localVer = ParseVersion(Config.Version);
             Version? remoteVer = ParseVersion(tagName);
             bool hasUpdate = localVer != null && remoteVer != null && remoteVer > localVer;
+            bool isForce = hasUpdate && EvaluateForceUpdate(body, localVer!);
 
-            bool isForce = false;
-            if (hasUpdate)
+            return new UpdateCheckResult
             {
-                if (body.IndexOf("[FORCE_UPDATE]", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    body.IndexOf("[强制更新]", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    isForce = true;
-                }
-                else
-                {
-                    Match m = Regex.Match(body, @"min_version\s*[:=]\s*v?(\d+(?:\.\d+){1,3})", RegexOptions.IgnoreCase);
-                    if (m.Success)
-                    {
-                        Version? minVer = ParseVersion(m.Groups[1].Value);
-                        if (minVer != null && localVer! < minVer)
-                        {
-                            isForce = true;
-                        }
-                    }
-                }
-            }
-
-            result.Success = true;
-            result.HasUpdate = hasUpdate;
-            result.IsForceUpdate = isForce;
-            result.LatestVersion = string.IsNullOrEmpty(tagName) ? $"V{Config.Version}" : tagName;
-            result.ReleaseNotes = body.Trim();
-            result.ReleasePageUrl = htmlUrl;
-            result.DownloadUrl = installerUrl ?? htmlUrl;
-            return result;
+                Success = true,
+                HasUpdate = hasUpdate,
+                IsForceUpdate = isForce,
+                LatestVersion = string.IsNullOrEmpty(tagName) ? $"V{Config.Version}" : tagName,
+                ReleaseNotes = body.Trim(),
+                ReleasePageUrl = htmlUrl,
+                DownloadUrl = installerUrl ?? htmlUrl
+            };
         }
         catch (Exception ex)
         {
-            result.Success = false;
-            result.ErrorMessage = ex.Message;
-            return result;
+            return new UpdateCheckResult
+            {
+                Success = false,
+                ErrorMessage = ex.Message
+            };
         }
+    }
+
+    private static async Task<UpdateCheckResult> BuildWebFallbackResultAsync(
+        string tagName,
+        string tagUrl,
+        Version localVer,
+        CancellationToken ct)
+    {
+        bool isForce = false;
+        string notes = "检测到新版本发布，请点击下方按钮下载并安装。";
+        string downloadUrl = tagUrl;
+
+        try
+        {
+            string tagHtml = await ApiClient.GetStringAsync(tagUrl, ct);
+            isForce = EvaluateForceUpdate(tagHtml, localVer);
+
+            Match bodyMatch = Regex.Match(
+                tagHtml,
+                @"<div[^>]*class=""[^""]*markdown-body[^""]*""[^>]*>(.*?)</div>",
+                RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            if (bodyMatch.Success)
+            {
+                string stripped = Regex.Replace(bodyMatch.Groups[1].Value, "<[^>]+>", " ");
+                stripped = WebUtility.HtmlDecode(stripped);
+                stripped = Regex.Replace(stripped, @"[ \t]+", " ").Trim();
+                if (!string.IsNullOrWhiteSpace(stripped))
+                {
+                    notes = stripped;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            string assetsUrl = $"{Config.GitHubUrl}/releases/expanded_assets/{Uri.EscapeDataString(tagName)}";
+            string assetsHtml = await ApiClient.GetStringAsync(assetsUrl, ct);
+            Match exeMatch = Regex.Match(
+                assetsHtml,
+                @"href=""([^""]*/releases/download/[^""]+\.exe)""",
+                RegexOptions.IgnoreCase);
+            if (exeMatch.Success)
+            {
+                string href = WebUtility.HtmlDecode(exeMatch.Groups[1].Value);
+                downloadUrl = href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                    ? href
+                    : "https://github.com" + href;
+            }
+        }
+        catch
+        {
+        }
+
+        return new UpdateCheckResult
+        {
+            Success = true,
+            HasUpdate = true,
+            IsForceUpdate = isForce,
+            LatestVersion = tagName,
+            ReleaseNotes = notes,
+            ReleasePageUrl = tagUrl,
+            DownloadUrl = downloadUrl
+        };
+    }
+
+    private static bool EvaluateForceUpdate(string content, Version localVer)
+    {
+        if (string.IsNullOrEmpty(content)) return false;
+
+        if (content.IndexOf("[FORCE_UPDATE]", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            content.IndexOf("[强制更新]", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return true;
+        }
+
+        Match m = Regex.Match(content, @"min_version\s*[:=]\s*v?(\d+(?:\.\d+){1,3})", RegexOptions.IgnoreCase);
+        if (m.Success)
+        {
+            Version? minVer = ParseVersion(m.Groups[1].Value);
+            if (minVer != null && localVer < minVer)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static async Task<string?> DownloadInstallerAsync(
