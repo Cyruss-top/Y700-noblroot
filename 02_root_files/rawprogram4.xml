@@ -1,0 +1,6 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--Minimal rawprogram4: init_boot_a + efisp only-->
+<data>
+<program SECTOR_SIZE_IN_BYTES="4096" file_sector_offset="0" filename="y7005ksu.img" label="init_boot_a" num_partition_sectors="2048" partofsingleimage="false" physical_partition_number="4" readbackverify="false" size_in_KB="8192" sparse="false" start_byte_hex="0x58126000" start_sector="360742" />
+<program SECTOR_SIZE_IN_BYTES="4096" file_sector_offset="0" filename="efisp_generic_nolog_nosn(1).efi" label="efisp" num_partition_sectors="768" partofsingleimage="false" physical_partition_number="4" readbackverify="false" size_in_KB="3072" sparse="false" start_byte_hex="0xb2c16000" start_sector="732182" />
+</data>

@@ -1,0 +1,33 @@
+【088 官方整包 下载 + 解压说明】
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ★★ 解压密码（必看）：FC(fv:SknR
+    注意：大写 F、大写 C，英文左括号 ( ，英文冒号 : ，大写 S
+    直接整段复制粘贴，前后不要带空格
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1) 下载链接（复制到浏览器或 NDM 下载器）：
+https://zsk-cdn.lenovows.com/知识库/Flash_tool_image/TB323_ZUXOS_2.0.12.088_Tool.7z
+
+   如果浏览器打不开中文路径，用这个编码版：
+https://zsk-cdn.lenovows.com/%E7%9F%A5%E8%AF%86%E5%BA%93/Flash_tool_image/TB323_ZUXOS_2.0.12.088_Tool.7z
+
+   文件大小：9,584 MiB（10,048,999,680 字节），解压后约 16.3 GB
+   必须用支持断点续传的下载器：..\04_tools\ndm\NeatDM.exe
+
+2) 下载得到 TB323_ZUXOS_2.0.12.088_Tool.7z，放到本文件夹。
+
+3) 用 ..\04_tools\7z_解压工具.exe（或 WinRAR）解压，输入密码：FC(fv:SknR
+
+   解压后的目录结构必须是：
+   03_088_official\TB323_ZUXOS_2.0.12.088_Tool\TB323_ZUXOS_2.0.12.088_Tool\image\...
+   03_088_official\TB323_ZUXOS_2.0.12.088_Tool\TB323_ZUXOS_2.0.12.088_Tool\tool\QSaharaServer.exe
+
+4) 解压完自检两点：
+   * image 文件夹里有 144 个文件，总大小约 16 GB
+   * tool 文件夹里有 QSaharaServer.exe 和 fh_loader.exe
+
+5) 解压完成后建议把 .7z 压缩包删掉，避免和文件夹混淆。
+
+※ 这个密码是联想官方固件库（zsk-cdn.lenovows.com/知识库/Flash_tool_image/）
+  所有 *_Tool.7z 包的统一解压密码，多代机型通用。

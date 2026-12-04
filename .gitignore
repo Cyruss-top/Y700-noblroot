@@ -1,0 +1,20 @@
+# Build & packaging outputs
+build/
+dist/
+src/v3.1-webview/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.pdb
+
+# Large / proprietary / third-party binary payloads (download or package via Release)
+01_Y700五代免解BL刷机工具_v1.2.exe
+01_Y700五代免解BL刷机工具_v2.0.exe
+02_root_files/*.img
+02_root_files/*.efi
+03_088_official/*.7z
+03_088_official/TB323_ZUXOS_2.0.12.088_Tool/
+04_tools/
+开发文档_v1.2.docx

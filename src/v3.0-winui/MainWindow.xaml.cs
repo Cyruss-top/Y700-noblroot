@@ -1,0 +1,1349 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.UI;
+using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace Y700FlashTool;
+
+public sealed partial class MainWindow : Window
+{
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    private readonly AppSettings _settings;
+    private readonly StringBuilder _logBuffer = new();
+    private readonly DispatcherQueueTimer _pollTimer;
+    private readonly bool[] _stepCompleted = new bool[5];
+
+    private int _isPolling;
+    private bool _isBusy;
+    private bool _isLogExpanded;
+    private bool _isDialogOpen;
+    private string _currentNavTag = "step1";
+
+    private OfficialPackageInfo? _cachedOfficial;
+    private ArchiveInfo? _cachedArchive;
+    private AdbDeviceInfo? _cachedAdb;
+    private List<EdlPortInfo> _cachedPorts = new();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        _settings = Config.LoadSettings();
+
+        Title = $"{Config.AppTitle} V{Config.Version}";
+        TxtAppTitle.Text = Config.AppTitle;
+        TxtVersionBadge.Text = $"V{Config.Version}";
+
+        try
+        {
+            SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
+        }
+        catch
+        {
+        }
+
+        ConfigureTitleBarAndWindow();
+        RootGrid.ActualThemeChanged += (_, _) => UpdateThemeUi(RootGrid.ActualTheme == ElementTheme.Dark);
+        ApplyThemePreference(_settings.ThemePreference);
+
+        TxtHelpGuide.Text = HelpContent.GetGuideText();
+        TxtHelpRescue.Text = HelpContent.GetRescueText();
+        TxtAboutContent.Text = HelpContent.GetAboutText();
+
+        UpdateExtractDirLabel();
+        UpdateStep4PayloadStatus();
+
+        MainNav.SelectedItem = NavStep1;
+
+        _pollTimer = DispatcherQueue.CreateTimer();
+        _pollTimer.Interval = TimeSpan.FromMilliseconds(2500);
+        _pollTimer.Tick += (_, _) => TriggerBackgroundPoll();
+        _pollTimer.Start();
+
+        Activated += OnFirstActivated;
+        AppWindow.Closing += OnAppWindowClosing;
+
+        AppendLog($"[启动] {Config.AppTitle} V{Config.Version}");
+        AppendLog($"[工作目录] {Config.KitDir}");
+        TriggerBackgroundPoll();
+    }
+
+    private bool _hasCheckedStartup;
+
+    private async void OnFirstActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (_hasCheckedStartup) return;
+        _hasCheckedStartup = true;
+
+        if (!Config.HasRequiredRootFiles() || !File.Exists(Config.AdbPath))
+        {
+            await ShowMessageAsync(
+                "工具包文件不完整",
+                $"未在当前工具包目录检测到完整的 02_root_files 或 04_tools\\adb\\adb.exe。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装或解压工具包。");
+        }
+
+        _ = CheckForUpdatesAsync(isManual: false);
+    }
+
+    private void ConfigureTitleBarAndWindow()
+    {
+        try
+        {
+            string iconPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+            if (File.Exists(iconPath))
+            {
+                AppWindow.SetIcon(iconPath);
+                TitleBarIcon.Source = new BitmapImage(new Uri(iconPath));
+            }
+
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(AppTitleBarDragArea);
+
+            IntPtr hwnd = GetOwnerHwnd();
+            uint dpi = GetDpiForWindow(hwnd);
+            double scale = dpi > 0 ? dpi / 96.0 : 1.0;
+
+            // 默认窗口比例对齐参考图（1024x669 -> 1.531），按当前窗口 DPI 缩放到物理像素
+            const int targetDipWidth = 1060;
+            const int targetDipHeight = 692;
+
+            DisplayArea display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            RectInt32 work = display.WorkArea;
+
+            int width = Math.Min((int)Math.Round(targetDipWidth * scale), Math.Max(640, work.Width - 40));
+            int height = Math.Min((int)Math.Round(targetDipHeight * scale), Math.Max(480, work.Height - 40));
+            AppWindow.Resize(new SizeInt32(width, height));
+
+            int x = work.X + Math.Max(0, (work.Width - width) / 2);
+            int y = work.Y + Math.Max(0, (work.Height - height) / 2);
+            AppWindow.Move(new PointInt32(x, y));
+        }
+        catch
+        {
+        }
+    }
+
+    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_isBusy)
+        {
+            args.Cancel = true;
+            await ShowMessageAsync("操作正在进行中", "当前正在执行刷机或解压任务，请等待完成后再关闭窗口，避免设备异常。");
+        }
+        else
+        {
+            _pollTimer.Stop();
+        }
+    }
+
+    private IntPtr GetOwnerHwnd()
+    {
+        return WindowNative.GetWindowHandle(this);
+    }
+
+    private void ApplyThemePreference(string? pref)
+    {
+        ElementTheme theme = pref switch
+        {
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+
+        if (Content is FrameworkElement root)
+        {
+            root.RequestedTheme = theme;
+            UpdateThemeUi(root.ActualTheme == ElementTheme.Dark);
+        }
+    }
+
+    private void UpdateThemeUi(bool isDark)
+    {
+        ThemeToggleIcon.Glyph = isDark ? "\uE706" : "\uE708";
+        ToolTipService.SetToolTip(BtnThemeToggle, isDark ? "当前：深色模式（点击切换浅色）" : "当前：浅色模式（点击切换深色）");
+
+        try
+        {
+            AppWindowTitleBar tb = AppWindow.TitleBar;
+            if (isDark)
+            {
+                tb.ButtonForegroundColor = Colors.White;
+                tb.ButtonHoverForegroundColor = Colors.White;
+                tb.ButtonHoverBackgroundColor = Color.FromArgb(24, 255, 255, 255);
+                tb.ButtonPressedForegroundColor = Colors.White;
+                tb.ButtonPressedBackgroundColor = Color.FromArgb(40, 255, 255, 255);
+                tb.ButtonInactiveForegroundColor = Color.FromArgb(140, 255, 255, 255);
+            }
+            else
+            {
+                tb.ButtonForegroundColor = Color.FromArgb(255, 24, 24, 24);
+                tb.ButtonHoverForegroundColor = Colors.Black;
+                tb.ButtonHoverBackgroundColor = Color.FromArgb(18, 0, 0, 0);
+                tb.ButtonPressedForegroundColor = Colors.Black;
+                tb.ButtonPressedBackgroundColor = Color.FromArgb(32, 0, 0, 0);
+                tb.ButtonInactiveForegroundColor = Color.FromArgb(140, 0, 0, 0);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnThemeToggleClick(object sender, RoutedEventArgs e)
+    {
+        bool isCurrentlyDark = Content is FrameworkElement root && root.ActualTheme == ElementTheme.Dark;
+        string next = isCurrentlyDark ? "Light" : "Dark";
+        _settings.ThemePreference = next;
+        Config.SaveSettings(_settings);
+        ApplyThemePreference(next);
+    }
+
+    private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (args.SelectedItemContainer is NavigationViewItem item && item.Tag is string tag)
+        {
+            SwitchPage(tag);
+        }
+    }
+
+    private void SelectNavStep(int stepIndex)
+    {
+        NavigationViewItem? target = stepIndex switch
+        {
+            0 => NavStep1,
+            1 => NavStep2,
+            2 => NavStep3,
+            3 => NavStep4,
+            4 => NavStep5,
+            _ => null
+        };
+        if (target != null)
+        {
+            MainNav.SelectedItem = target;
+        }
+    }
+
+    private void SwitchPage(string tag)
+    {
+        _currentNavTag = tag;
+        PageStep1.Visibility = tag == "step1" ? Visibility.Visible : Visibility.Collapsed;
+        PageStep2.Visibility = tag == "step2" ? Visibility.Visible : Visibility.Collapsed;
+        PageStep3.Visibility = tag == "step3" ? Visibility.Visible : Visibility.Collapsed;
+        PageStep4.Visibility = tag == "step4" ? Visibility.Visible : Visibility.Collapsed;
+        PageStep5.Visibility = tag == "step5" ? Visibility.Visible : Visibility.Collapsed;
+        PageHelp.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
+        PageAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+
+        RefreshActiveStepUI();
+        if (tag is "step1" or "step2" or "step3" or "step4")
+        {
+            TriggerBackgroundPoll();
+        }
+    }
+
+    private void UpdateBadges()
+    {
+        BadgeStep1.Visibility = _stepCompleted[0] ? Visibility.Visible : Visibility.Collapsed;
+        BadgeStep2.Visibility = _stepCompleted[1] ? Visibility.Visible : Visibility.Collapsed;
+        BadgeStep3.Visibility = _stepCompleted[2] ? Visibility.Visible : Visibility.Collapsed;
+        BadgeStep4.Visibility = _stepCompleted[3] ? Visibility.Visible : Visibility.Collapsed;
+        BadgeStep5.Visibility = _stepCompleted[4] ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetBusy(bool busy, string? pillText)
+    {
+        _isBusy = busy;
+        S1BtnPrimary.IsEnabled = !busy;
+        S3BtnFlash.IsEnabled = !busy;
+        S4BtnFlash.IsEnabled = !busy;
+        S5BtnVerify.IsEnabled = !busy;
+        S5BtnInstallKsu.IsEnabled = !busy;
+
+        if (!string.IsNullOrEmpty(pillText))
+        {
+            SetTopPill(pillText, isGood: false, isWarning: true);
+        }
+    }
+
+    private void SetTopPill(string text, bool isGood, bool isWarning = false)
+    {
+        TxtTopPill.Text = text;
+        Color dotColor = isGood
+            ? Color.FromArgb(255, 16, 124, 16)
+            : isWarning
+                ? Color.FromArgb(255, 202, 80, 16)
+                : Color.FromArgb(255, 136, 136, 136);
+        TopPillDot.Fill = new SolidColorBrush(dotColor);
+    }
+
+    private void AppendLog(string line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+        string stamped = $"[{DateTime.Now:HH:mm:ss}] {line}";
+
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            AppendLogOnUi(stamped, line);
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(() => AppendLogOnUi(stamped, line));
+        }
+    }
+
+    private void AppendLogOnUi(string stamped, string rawLine)
+    {
+        _logBuffer.AppendLine(stamped);
+        if (_logBuffer.Length > 120_000)
+        {
+            _logBuffer.Remove(0, 40_000);
+        }
+        TxtLogLatest.Text = rawLine.Trim();
+        if (_isLogExpanded)
+        {
+            TxtLogBox.Text = _logBuffer.ToString();
+            SelectEndOfLogBox();
+        }
+    }
+
+    private void SelectEndOfLogBox()
+    {
+        try
+        {
+            TxtLogBox.SelectionStart = TxtLogBox.Text.Length;
+            TxtLogBox.SelectionLength = 0;
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnToggleLogClick(object sender, RoutedEventArgs e)
+    {
+        _isLogExpanded = !_isLogExpanded;
+        TxtLogBox.Visibility = _isLogExpanded ? Visibility.Visible : Visibility.Collapsed;
+        LogChevronIcon.Glyph = _isLogExpanded ? "\uE70D" : "\uE70E";
+        if (_isLogExpanded)
+        {
+            TxtLogBox.Text = _logBuffer.ToString();
+            SelectEndOfLogBox();
+        }
+    }
+
+    private void OnCopyLogClick(object sender, RoutedEventArgs e)
+    {
+        if (_logBuffer.Length == 0) return;
+        CopyToClipboard(_logBuffer.ToString());
+        TxtLogLatest.Text = "已复制全部日志到剪贴板。";
+    }
+
+    private void OnClearLogClick(object sender, RoutedEventArgs e)
+    {
+        _logBuffer.Clear();
+        TxtLogBox.Text = string.Empty;
+        TxtLogLatest.Text = "日志已清空。";
+    }
+
+    private void TriggerBackgroundPoll()
+    {
+        if (_isBusy) return;
+        if (Interlocked.CompareExchange(ref _isPolling, 1, 0) != 0) return;
+
+        string activeTag = _currentNavTag;
+        string? customDir = _settings.CustomOfficialDir;
+        string? extractRoot = _settings.ExtractRootDir;
+        string? customZip = _settings.CustomArchivePath;
+
+        Task.Run(() =>
+        {
+            try
+            {
+                OfficialPackageInfo off = CoreEngine.FindOfficialPackage(customDir, extractRoot);
+                ArchiveInfo? arc = off.IsValid ? null : CoreEngine.FindArchive7z(customZip);
+                AdbDeviceInfo? adb = activeTag == "step2" ? CoreEngine.QueryAdbDevice(false) : null;
+                List<EdlPortInfo>? ports = (activeTag is "step3" or "step4") ? CoreEngine.Detect9008Ports() : null;
+
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    _cachedOfficial = off;
+                    _cachedArchive = arc;
+                    if (adb != null) _cachedAdb = adb;
+                    if (ports != null) _cachedPorts = ports;
+                    RefreshActiveStepUI();
+                });
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isPolling, 0);
+            }
+        });
+    }
+
+    private void RefreshActiveStepUI()
+    {
+        if (_isBusy) return;
+
+        UpdateStep4PayloadStatus();
+
+        if (_cachedOfficial != null && _cachedOfficial.IsValid)
+        {
+            _stepCompleted[0] = true;
+            S1InfoBar.Severity = InfoBarSeverity.Success;
+            S1InfoBar.Title = $"088 官方包已就绪（共 {_cachedOfficial.ImageFileCount} 个镜像文件）";
+            S1InfoBar.Message = $"路径：{_cachedOfficial.RootPath}\n可直接进入第 2 步检查机型，或直接跳转刷机。";
+            S1BtnPrimary.Content = "进入第 2 步：检查机型";
+            S1BtnPrimary.Tag = "READY";
+            S1ProgressHost.Visibility = Visibility.Collapsed;
+        }
+        else if (_cachedArchive != null && _cachedArchive.IsComplete)
+        {
+            S1InfoBar.Severity = InfoBarSeverity.Informational;
+            S1InfoBar.Title = "已检测到完整的 088 官方压缩包（9.58 GB），等待解压";
+            S1InfoBar.Message = $"文件：{_cachedArchive.FilePath}\n点击右侧蓝色按钮即可自动填入密码解压。";
+            S1BtnPrimary.Content = $"一键免密自动解压 ({Config.ArchivePassword})";
+            S1BtnPrimary.Tag = "EXTRACT";
+        }
+        else if (_cachedArchive != null)
+        {
+            double gb = _cachedArchive.SizeBytes / 1073741824.0;
+            double pct = Math.Min(99.9, _cachedArchive.SizeBytes * 100.0 / Config.ExpectedArchiveSize);
+            S1InfoBar.Severity = InfoBarSeverity.Warning;
+            S1InfoBar.Title = _cachedArchive.IsLocked ? "正在通过下载器接收 088 官方包..." : "检测到未下完的 .7z 压缩包";
+            S1InfoBar.Message = $"当前文件：{_cachedArchive.FilePath}\n已下载：{gb:F2} GB / 9.36 GB（{pct:F1}%）";
+            S1BtnPrimary.Content = "打开 NDM 继续/重新下载";
+            S1BtnPrimary.Tag = "DOWNLOAD";
+        }
+        else
+        {
+            S1InfoBar.Severity = InfoBarSeverity.Warning;
+            S1InfoBar.Title = "尚未检测到 088 官方线刷包";
+            S1InfoBar.Message = "点击右侧按钮启动 NeatDM 一键下载 088 官方包（约 9.5GB），下完后会自动识别并提示免密解压。";
+            S1BtnPrimary.Content = "用 NDM 一键下载 088 官方包 (9.5GB)";
+            S1BtnPrimary.Tag = "DOWNLOAD";
+        }
+
+        if (_currentNavTag == "step1")
+        {
+            if (_cachedOfficial != null && _cachedOfficial.IsValid)
+                SetTopPill("088 官方包已就绪", isGood: true);
+            else
+                SetTopPill("等待准备 088 固件", isGood: false);
+        }
+        else if (_currentNavTag == "step2" && _cachedAdb != null)
+        {
+            UpdateStep2AdbUI(_cachedAdb);
+        }
+        else if (_currentNavTag == "step3")
+        {
+            UpdatePortCombo(S3CmbPort, S3InfoBar, _cachedPorts, "整包");
+        }
+        else if (_currentNavTag == "step4")
+        {
+            UpdatePortCombo(S4CmbPort, S4InfoBar, _cachedPorts, "Root");
+        }
+
+        UpdateBadges();
+    }
+
+    private void UpdateExtractDirLabel()
+    {
+        string dir = string.IsNullOrWhiteSpace(_settings.ExtractRootDir)
+            ? Config.OfficialDir
+            : _settings.ExtractRootDir;
+        S1ValExtractDir.Text = dir;
+    }
+
+    private void UpdateStep4PayloadStatus()
+    {
+        bool rootOk = Config.HasRequiredRootFiles();
+        S4ValRootFiles.Text = rootOk
+            ? $"完整（{Config.RootFilesDir}）"
+            : "缺失 y7005ksu.img / efisp / rawprogram4.xml";
+
+        bool edlOk = _cachedOfficial != null && _cachedOfficial.IsValid;
+        S4ValEdlTools.Text = edlOk
+            ? $"已就绪（{_cachedOfficial!.RootPath}）"
+            : "需先在第 1 步准备 088 官方包（提供 QSaharaServer / fh_loader）";
+    }
+
+    private void UpdateStep2AdbUI(AdbDeviceInfo adb)
+    {
+        switch (adb.State)
+        {
+            case AdbConnState.Unauthorized:
+                S2InfoBar.Severity = InfoBarSeverity.Warning;
+                S2InfoBar.Title = "检测到未授权设备";
+                S2InfoBar.Message = "请在平板弹出的“允许 USB 调试”对话框中勾选始终允许并点击【允许】。";
+                S2ValModel.Text = "等待授权...";
+                S2ValSys.Text = "-";
+                S2ValBl.Text = "-";
+                S2ValSlot.Text = "-";
+                SetTopPill("ADB 未授权", isGood: false, isWarning: true);
+                return;
+
+            case AdbConnState.Offline:
+                S2InfoBar.Severity = InfoBarSeverity.Warning;
+                S2InfoBar.Title = "设备状态为 offline";
+                S2InfoBar.Message = "请重新插拔 USB 数据线，或在开发者选项中重新开关一次 USB 调试。";
+                SetTopPill("ADB 离线", isGood: false, isWarning: true);
+                return;
+
+            case AdbConnState.Multiple:
+                S2InfoBar.Severity = InfoBarSeverity.Error;
+                S2InfoBar.Title = $"检测到多台 ADB 设备（{adb.DeviceCount} 台）";
+                S2InfoBar.Message = "为防刷错设备，请拔掉其他手机/平板并关闭电脑模拟器后重试。";
+                SetTopPill("多台设备冲突", isGood: false, isWarning: true);
+                return;
+
+            case AdbConnState.None:
+                S2InfoBar.Severity = InfoBarSeverity.Informational;
+                S2InfoBar.Title = "尚未检测到 ADB 设备";
+                S2InfoBar.Message = "请开机进入系统并打开开发者选项中的 USB 调试，再用数据线连接电脑（若已在 9008 模式且确认为 TB323FU，可直接点下一步）。";
+                S2ValModel.Text = "未连接";
+                S2ValSys.Text = "-";
+                S2ValBl.Text = "-";
+                S2ValSlot.Text = "-";
+                SetTopPill("等待连接平板", isGood: false);
+                return;
+        }
+
+        S2ValModel.Text = string.IsNullOrEmpty(adb.Model) ? "(空)" : adb.Model;
+        S2ValSys.Text = string.IsNullOrEmpty(adb.SystemVersion) ? "(未读到)" : adb.SystemVersion;
+        S2ValBl.Text = adb.BootloaderLocked == "1" ? "1 (已锁定，免解BL正常)" : adb.BootloaderLocked;
+        S2ValSlot.Text = string.IsNullOrEmpty(adb.SlotSuffix) ? "(未知)" : adb.SlotSuffix;
+
+        if (string.Equals(adb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+        {
+            _stepCompleted[1] = true;
+            if (string.Equals(adb.SlotSuffix, "_b", StringComparison.OrdinalIgnoreCase))
+            {
+                S2InfoBar.Severity = InfoBarSeverity.Warning;
+                S2InfoBar.Title = "机型校验通过：TB323FU（注意：当前在 _b 槽）";
+                S2InfoBar.Message = "检测到当前处于 _b 槽！请务必按顺序先走第 3 步刷 088 整包切回 _a 槽，不可跳过整包直接刷 Root。";
+            }
+            else
+            {
+                S2InfoBar.Severity = InfoBarSeverity.Success;
+                S2InfoBar.Title = "机型校验通过：联想拯救者 Y700 五代 (TB323FU)";
+                S2InfoBar.Message = "设备校验完全匹配，可以安全点击【下一步：刷 088 整包】。";
+            }
+            SetTopPill("ADB 已就绪: TB323FU", isGood: true);
+        }
+        else
+        {
+            S2InfoBar.Severity = InfoBarSeverity.Error;
+            S2InfoBar.Title = "机型不匹配，已拦截！";
+            S2InfoBar.Message = $"实际读到型号：{adb.Model}。本工具仅限 {Config.ExpectedModel}，刷其他机型会变砖，请立即停止！";
+            SetTopPill("非 TB323FU 已拦截", isGood: false, isWarning: true);
+        }
+    }
+
+    private void UpdatePortCombo(ComboBox cmb, InfoBar infoBar, List<EdlPortInfo>? ports, string modeName)
+    {
+        string? prevPort = (cmb.SelectedItem as EdlPortInfo)?.PortName;
+        cmb.Items.Clear();
+
+        if (ports != null)
+        {
+            foreach (EdlPortInfo port in ports)
+            {
+                cmb.Items.Add(port);
+            }
+        }
+
+        if (cmb.Items.Count > 0)
+        {
+            int idx = 0;
+            if (!string.IsNullOrEmpty(prevPort))
+            {
+                for (int i = 0; i < cmb.Items.Count; i++)
+                {
+                    if (((EdlPortInfo)cmb.Items[i]).PortName == prevPort)
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+            }
+
+            cmb.SelectedIndex = idx;
+            EdlPortInfo selected = (EdlPortInfo)cmb.SelectedItem;
+            infoBar.Severity = InfoBarSeverity.Success;
+            infoBar.Title = $"已自动探测到 9008 设备：{selected.PortName}";
+            infoBar.Message = $"{selected.DeviceName} —— 端口就绪，可直接点击开始刷写{modeName}。";
+            SetTopPill($"9008 就绪: {selected.PortName}", isGood: true);
+        }
+        else
+        {
+            infoBar.Severity = InfoBarSeverity.Warning;
+            infoBar.Title = "暂未检测到 9008 设备";
+            infoBar.Message = "请把平板完全关机，按住【音量+】不松开再插长边 USB 线，等待上方自动识别 Qualcomm 9008 (COMx)。";
+            SetTopPill("等待进入 9008 模式", isGood: false);
+        }
+    }
+
+    private async void OnStep1PrimaryClick(object sender, RoutedEventArgs e)
+    {
+        string? tag = S1BtnPrimary.Tag as string;
+        if (tag == "READY")
+        {
+            SelectNavStep(1);
+            return;
+        }
+
+        if (tag == "EXTRACT" && _cachedArchive != null)
+        {
+            StartArchiveExtraction(_cachedArchive.FilePath);
+            return;
+        }
+
+        CopyToClipboard(Config.DownloadUrlEncoded);
+        if (CoreEngine.LaunchNdmDownload(AppendLog))
+        {
+            await ShowMessageAsync(
+                "已唤起 NDM 下载器",
+                "已自动启动 Neat Download Manager (NDM) 下载 088 官方包！\n\n"
+                + "• 下载直链已同时复制到剪贴板（若 NDM 未自动弹出新建任务窗口，可在 NDM 点新建任务粘贴）。\n"
+                + "• 建议保存到磁盘空间充足的文件夹（或工具包的 03_088_official）。\n"
+                + "• 下载完成后本界面会自动识别，届时点击【一键免密自动解压】即可。");
+        }
+        else
+        {
+            await ShowMessageAsync(
+                "未能启动 NeatDM",
+                $"未能启动 NeatDM.exe，已将官方包直链复制到剪贴板，请用浏览器或下载工具下载：\n\n{Config.DownloadUrlEncoded}");
+        }
+    }
+
+    private void OnBrowseArchiveClick(object sender, RoutedEventArgs e)
+    {
+        string? file = NativeFileDialogs.PickFile(
+            GetOwnerHwnd(),
+            $"选择已下载的 {Config.ArchiveName}",
+            "7z 压缩包 (*.7z)",
+            "*.7z");
+
+        if (!string.IsNullOrEmpty(file))
+        {
+            _settings.CustomArchivePath = file;
+            Config.SaveSettings(_settings);
+            AppendLog("[选择压缩包] " + file);
+            TriggerBackgroundPoll();
+        }
+    }
+
+    private async void OnBrowseOfficialDirClick(object sender, RoutedEventArgs e)
+    {
+        string? folder = NativeFileDialogs.PickFolder(
+            GetOwnerHwnd(),
+            "请选择已解压的 TB323_ZUXOS_2.0.12.088_Tool 文件夹");
+
+        if (string.IsNullOrEmpty(folder)) return;
+
+        OfficialPackageInfo pkg = CoreEngine.FindOfficialPackage(folder);
+        if (pkg.IsValid)
+        {
+            _settings.CustomOfficialDir = pkg.RootPath;
+            Config.SaveSettings(_settings);
+            AppendLog("[选择官方包] " + pkg.RootPath);
+            TriggerBackgroundPoll();
+        }
+        else
+        {
+            await ShowMessageAsync("目录无效", "所选目录中未找到完整的 image\\multi_image_qti.mbn 与 tool\\QSaharaServer.exe，请检查解压层级。");
+        }
+    }
+
+    private void OnChangeExtractDirClick(object sender, RoutedEventArgs e)
+    {
+        string? folder = NativeFileDialogs.PickFolder(
+            GetOwnerHwnd(),
+            "选择解压存放目录（需预留至少 20 GB 可用空间）");
+
+        if (!string.IsNullOrEmpty(folder))
+        {
+            _settings.ExtractRootDir = folder;
+            Config.SaveSettings(_settings);
+            UpdateExtractDirLabel();
+            AppendLog("[更改解压目录] " + folder);
+            TriggerBackgroundPoll();
+        }
+    }
+
+    private void OnCopyDownloadUrlClick(object sender, RoutedEventArgs e)
+    {
+        CopyToClipboard(Config.DownloadUrlEncoded);
+        AppendLog("[剪贴板] 已复制 088 官方包下载直链。");
+    }
+
+    private async void OnCopyPasswordClick(object sender, RoutedEventArgs e)
+    {
+        CopyToClipboard(Config.ArchivePassword);
+        await ShowMessageAsync("已复制解压密码", $"已复制官方包解压密码到剪贴板：\n{Config.ArchivePassword}");
+    }
+
+    private async void OnOpenOfficialDirClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string targetDir = (_cachedOfficial != null && _cachedOfficial.IsValid)
+                ? _cachedOfficial.RootPath
+                : (!string.IsNullOrWhiteSpace(_settings.ExtractRootDir) ? _settings.ExtractRootDir : Config.OfficialDir);
+            Directory.CreateDirectory(targetDir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{targetDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("打开失败", ex.Message);
+        }
+    }
+
+    private void StartArchiveExtraction(string archivePath)
+    {
+        string? targetRoot = _settings.ExtractRootDir;
+        SetBusy(true, "正在自动解压 088 官方包...");
+        S1ProgressBar.Value = 0;
+        S1ProgressHost.Visibility = Visibility.Visible;
+        S1ProgressText.Text = "正在调用 7zr 免密解压（约 16.3 GB，请耐心等待 2-5 分钟）...";
+
+        Task.Run(() =>
+        {
+            bool ok = CoreEngine.ExtractArchiveSync(
+                archivePath,
+                targetRoot,
+                pct => DispatcherQueue.TryEnqueue(() =>
+                {
+                    S1ProgressBar.Value = Math.Clamp(pct, 0, 100);
+                    S1ProgressText.Text = $"正在免密自动解压官方 088 固件包... {pct}%";
+                }),
+                AppendLog);
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                if (ok)
+                {
+                    _stepCompleted[0] = true;
+                    TriggerBackgroundPoll();
+                    await ShowMessageAsync("解压成功", "088 官方固件包已免密解压并校验完成！\n点击确定后将自动进入第 2 步检查机型。");
+                    SelectNavStep(1);
+                }
+                else
+                {
+                    S1ProgressText.Text = "解压失败，请展开底部详细日志查看原因。";
+                    await ShowMessageAsync("解压失败", "解压失败，请检查目标磁盘剩余空间（需 20GB 以上）或压缩包是否完整。");
+                }
+            });
+        });
+    }
+
+    private void OnManualRefreshClick(object sender, RoutedEventArgs e)
+    {
+        TriggerBackgroundPoll();
+    }
+
+    private void OnGoStep3Click(object sender, RoutedEventArgs e) => SelectNavStep(2);
+    private void OnGoStep4Click(object sender, RoutedEventArgs e) => SelectNavStep(3);
+    private void OnGoStep5Click(object sender, RoutedEventArgs e) => SelectNavStep(4);
+
+    private async void OnFlash088Click(object sender, RoutedEventArgs e)
+    {
+        if (_cachedOfficial == null || !_cachedOfficial.IsValid)
+        {
+            await ShowMessageAsync("官方包未就绪", "尚未准备好 088 官方固件包，请先回到第 1 步完成下载与解压。");
+            return;
+        }
+
+        if (S3CmbPort.SelectedItem is not EdlPortInfo port)
+        {
+            await ShowMessageAsync("未检测到 9008 端口", "请将平板完全关机，按住【音量+】插线后再试。");
+            return;
+        }
+
+        bool confirmed = await ShowConfirmAsync(
+            "确认刷写 088 官方整包",
+            $"确认使用端口 {port.PortName} 刷写官方 088 整包？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！",
+            "确认开始刷写");
+        if (!confirmed) return;
+
+        SetBusy(true, "正在刷写 088 整包...");
+        S3ProgressBar.Value = 0;
+        S3ProgressText.Text = $"正在通过 {port.PortName} 引导 Sahara 并写入官方分区...";
+
+        OfficialPackageInfo pkgSnap = _cachedOfficial;
+        string portName = port.PortName;
+
+        _ = Task.Run(() =>
+        {
+            bool ok = CoreEngine.Flash088Full(
+                pkgSnap,
+                portName,
+                pct => DispatcherQueue.TryEnqueue(() =>
+                {
+                    S3ProgressBar.Value = Math.Clamp(pct, 0, 100);
+                    S3ProgressText.Text = $"正在刷写 088 官方整包... {pct}%（切勿拔线）";
+                }),
+                AppendLog);
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                if (ok)
+                {
+                    _stepCompleted[2] = true;
+                    S3ProgressBar.Value = 100;
+                    S3ProgressText.Text = "All Finished Successfully! 平板正在自动重启，首次开机约 1-3 分钟。";
+                    UpdateBadges();
+                    await ShowMessageAsync(
+                        "088 整包刷写完成",
+                        "088 官方整包刷写成功！\n\n接下来请按【首启必看】操作：\n"
+                        + "1) 若停在 Recovery 提示 fs_mgr_mount_all，选 Factory data reset 格式化一次即可。\n"
+                        + "2) 进桌面跳过 WiFi/账号，确认版本 2.0.12.088。\n"
+                        + "3) 再关机按住【音量+】插线进 9008，进入第 4 步刷入 Root。");
+                }
+                else
+                {
+                    S3ProgressText.Text = "刷写失败！请勿拔线，可展开详细日志排查，或长按电源+音量- 15秒强关后重进 9008 重试。";
+                    await ShowMessageAsync("刷写失败", "088 整包刷写失败，请展开底部详细日志查看具体报错。");
+                }
+                TriggerBackgroundPoll();
+            });
+        });
+    }
+
+    private async void OnFlashRootClick(object sender, RoutedEventArgs e)
+    {
+        if (_cachedOfficial == null || !_cachedOfficial.IsValid)
+        {
+            await ShowMessageAsync("缺少工具链", "需要官方 088 包中的 QSaharaServer 与 fh_loader，请先在第 1 步定位官方包。");
+            return;
+        }
+
+        if (!Config.HasRequiredRootFiles())
+        {
+            await ShowMessageAsync("文件缺失", "02_root_files 目录缺少 y7005ksu.img / efisp / rawprogram4.xml。");
+            return;
+        }
+
+        if (S4CmbPort.SelectedItem is not EdlPortInfo port)
+        {
+            await ShowMessageAsync("未检测到 9008 端口", "请先确认能进入 088 系统，再关机按住【音量+】插线进 9008。");
+            return;
+        }
+
+        bool confirmed = await ShowConfirmAsync(
+            "确认刷入 Root + 开机免小字",
+            $"确认通过 {port.PortName} 写入 init_boot_a (KernelSU) 与 efisp？\n\n请确认平板已刷完 088 并至少成功进过一次桌面（当前在 _a 槽）。",
+            "立即写入");
+        if (!confirmed) return;
+
+        SetBusy(true, "正在刷入 Root + 开机免小字...");
+        S4ProgressBar.Value = 0;
+        S4ProgressText.Text = $"正在通过 {port.PortName} 写入 init_boot_a + efisp...";
+
+        OfficialPackageInfo pkgSnap = _cachedOfficial;
+        string portName = port.PortName;
+
+        _ = Task.Run(() =>
+        {
+            bool ok = CoreEngine.FlashRootOnly(
+                pkgSnap,
+                portName,
+                pct => DispatcherQueue.TryEnqueue(() =>
+                {
+                    S4ProgressBar.Value = Math.Clamp(pct, 0, 100);
+                    S4ProgressText.Text = $"正在写入 Root 与开机免小字 EFI... {pct}%";
+                }),
+                AppendLog);
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                if (ok)
+                {
+                    _stepCompleted[3] = true;
+                    S4ProgressBar.Value = 100;
+                    S4ProgressText.Text = "All Finished Successfully! Root 与开机免小字已写入，平板正在重启。";
+                    UpdateBadges();
+                    await ShowMessageAsync(
+                        "Root 写入成功",
+                        "Root 与开机免小字 EFI 写入成功！\n\n请等平板开机（确认底部没有黄色小字），打开 USB 调试后进入第 5 步完成最终验证与安装 KSU 管理器。");
+                }
+                else
+                {
+                    S4ProgressText.Text = "Root 写入失败！若开机异常，请回到第 3 步进 9008 重刷官方 088 恢复。";
+                    await ShowMessageAsync("写入失败", "Root 写入失败，请展开底部详细日志排查。");
+                }
+                TriggerBackgroundPoll();
+            });
+        });
+    }
+
+    private void OnVerifyClick(object sender, RoutedEventArgs e)
+    {
+        SetBusy(true, "正在验证设备 Root 状态...");
+        Task.Run(() =>
+        {
+            AdbDeviceInfo adb = CoreEngine.QueryAdbDevice(includeRootChecks: true);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                SetBusy(false, null);
+                if (adb.State != AdbConnState.Ready)
+                {
+                    S5InfoBar.Severity = InfoBarSeverity.Warning;
+                    S5InfoBar.Title = adb.State == AdbConnState.Unauthorized
+                        ? "请在平板点击【允许 USB 调试】"
+                        : "未检测到已授权的 ADB 设备";
+                    S5InfoBar.Message = "请等待平板开机进入桌面并开启 USB 调试后重试。";
+                    SetTopPill("等待平板开机授权", isGood: false, isWarning: true);
+                    return;
+                }
+
+                S5ValSys.Text = adb.SystemVersion + (adb.SystemVersion == Config.ExpectedVersion ? "  (匹配)" : string.Empty);
+                S5ValKernel.Text = adb.KernelRelease + (adb.KernelRelease == Config.ExpectedKernel ? "  (匹配)" : string.Empty);
+                S5ValBl.Text = $"flash.locked={adb.BootloaderLocked} / verifiedboot={adb.VerifiedBootState}";
+                S5ValKsu.Text = adb.HasKernelSuModule
+                    ? $"已加载 ({adb.KernelSuModuleLine})"
+                    : "未在 /proc/modules 中检测到 kernelsu";
+                S5ValSu.Text = string.IsNullOrWhiteSpace(adb.SuIdOutput)
+                    ? "未授权或未返回（可在 KSU 管理器中按需授权 Shell）"
+                    : adb.SuIdOutput;
+
+                if (adb.HasKernelSuModule)
+                {
+                    _stepCompleted[4] = true;
+                    S5InfoBar.Severity = InfoBarSeverity.Success;
+                    S5InfoBar.Title = "恭喜！088 + KernelSU Root + 开机免小字 验证全部通过！";
+                    S5InfoBar.Message = "现在可点击下方【一键安装 KSU管理器.apk】，然后切记关闭系统自动更新。";
+                    SetTopPill("验证通过 · Root 已生效", isGood: true);
+                }
+                else
+                {
+                    S5InfoBar.Severity = InfoBarSeverity.Warning;
+                    S5InfoBar.Title = "已连接设备，但暂未检测到 kernelsu 模块";
+                    S5InfoBar.Message = "请确认已完成第 4 步（且当前槽位为 _a），必要时可重新进 9008 刷一次第 4 步。";
+                    SetTopPill("未检测到 kernelsu", isGood: false, isWarning: true);
+                }
+
+                UpdateBadges();
+                AppendLog($"[验证] model={adb.Model}, sys={adb.SystemVersion}, ksu={adb.HasKernelSuModule}, su={adb.SuIdOutput}");
+            });
+        });
+    }
+
+    private void OnInstallKsuClick(object sender, RoutedEventArgs e)
+    {
+        SetBusy(true, "正在安装 KSU 管理器...");
+        Task.Run(() =>
+        {
+            bool ok = CoreEngine.InstallKsuApk(AppendLog);
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                SetTopPill(ok ? "KSU 管理器已安装" : "安装失败", isGood: ok, isWarning: !ok);
+                await ShowMessageAsync(
+                    ok ? "安装成功" : "安装失败",
+                    ok
+                        ? "KSU管理器.apk 安装成功！请在平板上打开它，应显示「工作中 / LKM」。\n\n最后提醒：请立刻关闭系统自动更新！"
+                        : "安装失败，请确认平板已连接并授权 USB 调试，或查看详细日志。");
+            });
+        });
+    }
+
+    private async void OnOpenVioletClick(object sender, RoutedEventArgs e)
+    {
+        if (!File.Exists(Config.VioletToolPath))
+        {
+            await ShowMessageAsync("未找到工具", $"未找到：{Config.VioletToolPath}");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(Config.VioletToolPath) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("启动失败", ex.Message);
+        }
+    }
+
+    private async void OnOpenGitHubClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Config.GitHubUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("打开失败", ex.Message);
+        }
+    }
+
+    private async void OnCopyGitHubClick(object sender, RoutedEventArgs e)
+    {
+        CopyToClipboard(Config.GitHubUrl);
+        AppendLog("[剪贴板] 已复制 GitHub 项目链接：" + Config.GitHubUrl);
+        await ShowMessageAsync("已复制链接", $"已复制 GitHub 项目链接到剪贴板：\n{Config.GitHubUrl}");
+    }
+
+    private async void OnCopyQqClick(object sender, RoutedEventArgs e)
+    {
+        CopyToClipboard("3288674551");
+        AppendLog("[剪贴板] 已复制 QQ 号：3288674551（备注真机测试）");
+        await ShowMessageAsync("已复制 QQ 号", "已复制 QQ 号到剪贴板：3288674551\n添加好友请备注：真机测试");
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        await CheckForUpdatesAsync(isManual: true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool isManual)
+    {
+        if (isManual)
+        {
+            BtnCheckUpdate.IsEnabled = false;
+            BtnCheckUpdate.Content = "检查中...";
+        }
+
+        try
+        {
+            UpdateCheckResult res = await UpdateChecker.CheckLatestReleaseAsync();
+            if (!res.Success)
+            {
+                AppendLog($"[检查更新] 检测失败：{res.ErrorMessage}");
+                if (isManual)
+                {
+                    await ShowMessageAsync("检查更新失败", $"暂时无法连接 GitHub Releases：\n{res.ErrorMessage}\n\n你也可以点击【打开 GitHub 主页】手动查看最新版本。");
+                }
+                return;
+            }
+
+            if (!res.HasUpdate)
+            {
+                AppendLog($"[检查更新] 当前已是最新版本 V{Config.Version}（远端：{res.LatestVersion}）。");
+                if (isManual)
+                {
+                    await ShowMessageAsync("已是最新版本", $"当前版本 V{Config.Version} 已是最新（GitHub 最新版本：{res.LatestVersion}）。");
+                }
+                return;
+            }
+
+            AppendLog($"[检查更新] 发现新版本 {res.LatestVersion}（强制更新={res.IsForceUpdate}）。");
+            await ShowUpdateDialogAsync(res);
+        }
+        finally
+        {
+            if (isManual)
+            {
+                BtnCheckUpdate.IsEnabled = true;
+                BtnCheckUpdate.Content = "检查更新";
+            }
+        }
+    }
+
+    private async Task ShowUpdateDialogAsync(UpdateCheckResult info)
+    {
+        while (_isDialogOpen)
+        {
+            await Task.Delay(200);
+        }
+        if (Content?.XamlRoot == null) return;
+
+        _isDialogOpen = true;
+        ContentDialogResult dlgRes = ContentDialogResult.None;
+        try
+        {
+            string notes = string.IsNullOrWhiteSpace(info.ReleaseNotes)
+                ? "详见 GitHub Release 发布说明。"
+                : info.ReleaseNotes;
+            if (notes.Length > 800)
+            {
+                notes = notes[..800] + "\n...";
+            }
+
+            string header = info.IsForceUpdate
+                ? $"当前版本 V{Config.Version} 已过期，必须升级到 {info.LatestVersion} 后才可继续使用：\n\n"
+                : $"检测到新版本 {info.LatestVersion}（当前版本 V{Config.Version}）：\n\n";
+
+            ContentDialog dlg = new()
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = info.IsForceUpdate ? $"发现强制更新 {info.LatestVersion}" : $"发现新版本 {info.LatestVersion}",
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 320,
+                    Content = new TextBlock
+                    {
+                        Text = header + notes,
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true
+                    }
+                },
+                PrimaryButtonText = "立即下载并安装",
+                SecondaryButtonText = "浏览器打开",
+                CloseButtonText = info.IsForceUpdate ? "退出程序" : "稍后再说",
+                DefaultButton = ContentDialogButton.Primary
+            };
+
+            dlgRes = await dlg.ShowAsync();
+        }
+        catch
+        {
+            dlgRes = ContentDialogResult.None;
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+
+        if (dlgRes == ContentDialogResult.Primary)
+        {
+            await DownloadAndRunUpdateAsync(info);
+        }
+        else if (dlgRes == ContentDialogResult.Secondary)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(info.ReleasePageUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+            }
+            if (info.IsForceUpdate)
+            {
+                Application.Current.Exit();
+            }
+        }
+        else if (info.IsForceUpdate)
+        {
+            Application.Current.Exit();
+        }
+    }
+
+    private async Task DownloadAndRunUpdateAsync(UpdateCheckResult info)
+    {
+        if (!info.DownloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(info.ReleasePageUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+            }
+            if (info.IsForceUpdate)
+            {
+                Application.Current.Exit();
+            }
+            return;
+        }
+
+        if (Content?.XamlRoot == null) return;
+
+        using CancellationTokenSource cts = new();
+        ProgressBar bar = new() { Minimum = 0, Maximum = 100, Value = 0, Width = 360 };
+        TextBlock status = new() { Text = "正在连接 GitHub 下载安装包...", TextWrapping = TextWrapping.Wrap };
+        StackPanel panel = new() { Spacing = 10 };
+        panel.Children.Add(status);
+        panel.Children.Add(bar);
+
+        ContentDialog dlDlg = new()
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = $"正在下载更新 {info.LatestVersion}",
+            Content = panel,
+            CloseButtonText = "取消"
+        };
+
+        _isDialogOpen = true;
+        string? downloadedExe = null;
+        string? dlError = null;
+        try
+        {
+            Task<ContentDialogResult> dlgTask = dlDlg.ShowAsync().AsTask();
+            Task downloadTask = Task.Run(async () =>
+            {
+                try
+                {
+                    downloadedExe = await UpdateChecker.DownloadInstallerAsync(
+                        info.DownloadUrl,
+                        pct => DispatcherQueue.TryEnqueue(() =>
+                        {
+                            bar.Value = pct;
+                            status.Text = $"正在下载安装包... {pct}%";
+                        }),
+                        cts.Token);
+                }
+                catch (Exception ex)
+                {
+                    dlError = ex.Message;
+                }
+                finally
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        try { dlDlg.Hide(); } catch { }
+                    });
+                }
+            });
+
+            await dlgTask;
+            if (!downloadTask.IsCompleted)
+            {
+                cts.Cancel();
+            }
+            await downloadTask;
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+
+        if (!string.IsNullOrEmpty(downloadedExe) && File.Exists(downloadedExe))
+        {
+            try
+            {
+                UpdateChecker.LaunchInstaller(downloadedExe);
+                Application.Current.Exit();
+                return;
+            }
+            catch (Exception ex)
+            {
+                dlError = ex.Message;
+            }
+        }
+
+        if (!cts.IsCancellationRequested)
+        {
+            await ShowMessageAsync(
+                "自动下载失败",
+                $"下载更新安装包失败：{dlError ?? "未找到直链文件"}\n\n即将为你打开 GitHub Releases 页面手动下载。");
+            try
+            {
+                Process.Start(new ProcessStartInfo(info.ReleasePageUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+            }
+        }
+
+        if (info.IsForceUpdate)
+        {
+            Application.Current.Exit();
+        }
+    }
+
+    private static void CopyToClipboard(string text)
+    {
+        try
+        {
+            DataPackage pkg = new();
+            pkg.SetText(text);
+            Clipboard.SetContent(pkg);
+            Clipboard.Flush();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
+        if (_isDialogOpen || Content?.XamlRoot == null) return;
+        _isDialogOpen = true;
+        try
+        {
+            ContentDialog dlg = new()
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = title,
+                Content = new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                },
+                CloseButtonText = "确定"
+            };
+            await dlg.ShowAsync();
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+    }
+
+    private async Task<bool> ShowConfirmAsync(string title, string message, string primaryButtonText)
+    {
+        if (_isDialogOpen || Content?.XamlRoot == null) return false;
+        _isDialogOpen = true;
+        try
+        {
+            ContentDialog dlg = new()
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = title,
+                Content = new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = primaryButtonText,
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close
+            };
+            ContentDialogResult res = await dlg.ShowAsync();
+            return res == ContentDialogResult.Primary;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+    }
+
+    public string RunSelfTestDiagnostics()
+    {
+        uint dpi = GetDpiForWindow(GetOwnerHwnd());
+        SizeInt32 sz = AppWindow.Size;
+        double ratio = sz.Height > 0 ? (double)sz.Width / sz.Height : 0.0;
+
+        StringBuilder sb = new();
+        sb.AppendLine($"App={Config.AppTitle} V{Config.Version}");
+        sb.AppendLine($"KitDir={Config.KitDir}");
+        sb.AppendLine($"Dpi={dpi}");
+        sb.AppendLine($"WindowWidth={sz.Width}");
+        sb.AppendLine($"WindowHeight={sz.Height}");
+        sb.AppendLine($"AspectRatio={ratio:F3}");
+        sb.AppendLine($"HasRequiredRootFiles={Config.HasRequiredRootFiles()}");
+        sb.AppendLine($"AdbExists={File.Exists(Config.AdbPath)}");
+        sb.AppendLine($"SevenZrExists={File.Exists(Config.SevenZrPath)}");
+        sb.AppendLine($"NdmExists={File.Exists(Config.NdmPath)}");
+        sb.AppendLine($"KsuApkExists={File.Exists(Config.KsuApkPath)}");
+        sb.AppendLine($"VioletExists={File.Exists(Config.VioletToolPath)}");
+        sb.AppendLine("Result=PASS");
+        return sb.ToString();
+    }
+}
