@@ -1,8 +1,8 @@
 ﻿[Setup]
 AppId={{7D9B4E21-5F2B-4B9E-8C24-9A088323F003}
 AppName=Y700 五代免解BL 一键刷机工具
-AppVersion=1.0.0
-AppVerName=Y700 五代免解BL 一键刷机工具 V1.0.0
+AppVersion=1.0.1
+AppVerName=Y700 五代免解BL 一键刷机工具 V1.0.1
 AppPublisher=菠萝味的鱼Z
 AppPublisherURL=https://github.com/Cyruss-top/Y700-noblroot
 AppSupportURL=https://github.com/Cyruss-top/Y700-noblroot
@@ -21,7 +21,7 @@ WizardStyle=modern
 SetupIconFile=..\src\v3.0-winui\app.ico
 UninstallDisplayIcon={app}\Y700FlashTool.exe
 OutputDir=..\dist
-OutputBaseFilename=Y700五代免解BL刷机工具_V1.0.0_Setup
+OutputBaseFilename=Y700五代免解BL刷机工具_V1.0.1_Setup
 
 [Languages]
 Name: "chinesesimp"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"

@@ -72,7 +72,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }
 
-$setupExe = Join-Path $distDir "Y700五代免解BL刷机工具_V1.0.0_Setup.exe"
+$setupExe = Join-Path $distDir "Y700五代免解BL刷机工具_V1.0.1_Setup.exe"
 if (-not (Test-Path $setupExe)) {
     throw "Expected output installer not found: $setupExe"
 }

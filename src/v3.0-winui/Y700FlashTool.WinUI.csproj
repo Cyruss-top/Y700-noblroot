@@ -16,10 +16,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
 
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
-    <Product>Y700 五代免解BL一键刷机工具 V1.0.0</Product>
+    <Version>1.0.1</Version>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
+    <FileVersion>1.0.1.0</FileVersion>
+    <Product>Y700 五代免解BL一键刷机工具 V1.0.1</Product>
     <AssemblyTitle>Y700 五代免解BL一键刷机工具</AssemblyTitle>
     <Company>菠萝味的鱼Z</Company>
     <Copyright>Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved</Copyright>

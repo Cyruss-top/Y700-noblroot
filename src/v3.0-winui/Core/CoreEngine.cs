@@ -470,6 +470,106 @@ internal static class CoreEngine
         return ports;
     }
 
+    public static EdlEnterResult RebootToEdlAndWait(
+        int timeoutSeconds,
+        Action<string>? onStatus,
+        Action<string>? log)
+    {
+        List<EdlPortInfo> existing = Detect9008Ports();
+        if (existing.Count > 0)
+        {
+            return new EdlEnterResult
+            {
+                Success = true,
+                Port = existing[0],
+                Message = $"已检测到 9008 端口：{existing[0].PortName}"
+            };
+        }
+
+        AdbDeviceInfo adb = QueryAdbDevice(includeRootChecks: false);
+        if (adb.State != AdbConnState.Ready)
+        {
+            string msg = adb.State switch
+            {
+                AdbConnState.Unauthorized => "检测到未授权 ADB 设备，请在平板弹窗点击【允许 USB 调试】后，在电脑点击【一键进入 9008】重试。",
+                AdbConnState.Offline => "ADB 设备处于 offline 状态，请重插数据线后在电脑点击【一键进入 9008】重试。",
+                AdbConnState.Multiple => "检测到多台 ADB 设备，请拔除其他设备后在电脑点击【一键进入 9008】重试。",
+                _ => "未检测到开机态 ADB 设备。若平板已开机，请开启 USB 调试后在电脑点击【一键进入 9008】；否则请关机按住【音量+】插线进 9008。"
+            };
+            return new EdlEnterResult { Success = false, Message = msg };
+        }
+
+        if (!string.Equals(adb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+        {
+            return new EdlEnterResult
+            {
+                Success = false,
+                Message = $"机型不匹配（读到：{adb.Model}），仅限 {Config.ExpectedModel}，已拦截进入 9008。"
+            };
+        }
+
+        onStatus?.Invoke("正在通过电脑发送 adb reboot edl 指令...");
+        log?.Invoke("[EDL] 正在通过 ADB 发送 reboot edl 指令...");
+        int rc = RunStreamingProcess(Config.AdbPath, "reboot edl", Config.KitDir, line =>
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                log?.Invoke("[adb] " + line);
+            }
+        });
+
+        if (rc != 0)
+        {
+            return new EdlEnterResult
+            {
+                Success = false,
+                Message = $"发送 adb reboot edl 失败（rc={rc}），请在电脑点击【一键进入 9008】重试或检查数据线。"
+            };
+        }
+
+        Stopwatch sw = Stopwatch.StartNew();
+        while (sw.Elapsed.TotalSeconds < timeoutSeconds)
+        {
+            Thread.Sleep(1000);
+            List<EdlPortInfo> ports = Detect9008Ports();
+            if (ports.Count > 0)
+            {
+                log?.Invoke($"[EDL] 已自动识别 9008 端口：{ports[0].PortName} ({ports[0].DeviceName})");
+                return new EdlEnterResult
+                {
+                    Success = true,
+                    Port = ports[0],
+                    Message = $"已成功进入 9008 模式：{ports[0].PortName}"
+                };
+            }
+
+            if (sw.Elapsed.TotalSeconds >= 6)
+            {
+                AdbDeviceInfo check = QueryAdbDevice(includeRootChecks: false);
+                if (check.State == AdbConnState.Ready)
+                {
+                    log?.Invoke("[EDL] 平板重启后回到了系统（未进入 9008）。");
+                    return new EdlEnterResult
+                    {
+                        Success = false,
+                        FirmwareRejected = true,
+                        Message = "平板重启后回到了系统而非 9008。可先在电脑再点一次【一键进入 9008】重试；若当前固件限制了软件进 9008，请关机按住【音量+】插线进入。"
+                    };
+                }
+            }
+
+            int sec = Math.Max(1, (int)sw.Elapsed.TotalSeconds);
+            onStatus?.Invoke($"等待电脑枚举 Qualcomm 9008 端口... ({sec}/{timeoutSeconds}s)");
+        }
+
+        log?.Invoke("[EDL] 等待 9008 端口超时。");
+        return new EdlEnterResult
+        {
+            Success = false,
+            Message = "等待 9008 端口超时（平板可能已黑屏进 9008 但缺少驱动）。请点击【刷新端口】、【装 9008 驱动 (紫罗兰)】或在电脑点击【一键进入 9008】重试。"
+        };
+    }
+
     public static bool Flash088Full(OfficialPackageInfo? pkg, string comPort, Action<int>? onProgress, Action<string>? log)
     {
         if (pkg == null || !pkg.IsValid)

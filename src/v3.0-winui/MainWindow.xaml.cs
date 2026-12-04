@@ -268,6 +268,9 @@ public sealed partial class MainWindow : Window
     {
         _isBusy = busy;
         S1BtnPrimary.IsEnabled = !busy;
+        S2BtnEnter9008.IsEnabled = !busy;
+        S3BtnEnter9008.IsEnabled = !busy;
+        S4BtnEnter9008.IsEnabled = !busy;
         S3BtnFlash.IsEnabled = !busy;
         S4BtnFlash.IsEnabled = !busy;
         S5BtnVerify.IsEnabled = !busy;
@@ -374,8 +377,10 @@ public sealed partial class MainWindow : Window
             {
                 OfficialPackageInfo off = CoreEngine.FindOfficialPackage(customDir, extractRoot);
                 ArchiveInfo? arc = off.IsValid ? null : CoreEngine.FindArchive7z(customZip);
-                AdbDeviceInfo? adb = activeTag == "step2" ? CoreEngine.QueryAdbDevice(false) : null;
                 List<EdlPortInfo>? ports = (activeTag is "step3" or "step4") ? CoreEngine.Detect9008Ports() : null;
+                AdbDeviceInfo? adb = (activeTag == "step2" || ((activeTag is "step3" or "step4") && (ports == null || ports.Count == 0)))
+                    ? CoreEngine.QueryAdbDevice(false)
+                    : null;
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -587,11 +592,26 @@ public sealed partial class MainWindow : Window
             infoBar.Message = $"{selected.DeviceName} —— 端口就绪，可直接点击开始刷写{modeName}。";
             SetTopPill($"9008 就绪: {selected.PortName}", isGood: true);
         }
+        else if (_cachedAdb != null && _cachedAdb.State == AdbConnState.Ready
+            && string.Equals(_cachedAdb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+        {
+            infoBar.Severity = InfoBarSeverity.Informational;
+            infoBar.Title = $"已连接 ADB ({Config.ExpectedModel})，支持自动进入 9008";
+            infoBar.Message = $"可直接点击下方【开始刷写】自动重启进 9008 并刷写{modeName}，或点击右侧【一键进入 9008】切换。";
+            SetTopPill("ADB 在线 · 可自动进 9008", isGood: true);
+        }
+        else if (_cachedAdb != null && _cachedAdb.State == AdbConnState.Unauthorized)
+        {
+            infoBar.Severity = InfoBarSeverity.Warning;
+            infoBar.Title = "检测到未授权 ADB 设备";
+            infoBar.Message = "请在平板弹窗点击【允许 USB 调试】，授权后即可在电脑点击【一键进入 9008】。";
+            SetTopPill("等待平板授权 ADB", isGood: false, isWarning: true);
+        }
         else
         {
             infoBar.Severity = InfoBarSeverity.Warning;
             infoBar.Title = "暂未检测到 9008 设备";
-            infoBar.Message = "请把平板完全关机，按住【音量+】不松开再插长边 USB 线，等待上方自动识别 Qualcomm 9008 (COMx)。";
+            infoBar.Message = "若平板已开机，请开启 USB 调试后在电脑点击【一键进入 9008】；若无法进系统或自动失败，请关机按住【音量+】插线。";
             SetTopPill("等待进入 9008 模式", isGood: false);
         }
     }
@@ -760,6 +780,51 @@ public sealed partial class MainWindow : Window
     private void OnGoStep4Click(object sender, RoutedEventArgs e) => SelectNavStep(3);
     private void OnGoStep5Click(object sender, RoutedEventArgs e) => SelectNavStep(4);
 
+    private void OnEnter9008Click(object sender, RoutedEventArgs e)
+    {
+        SetBusy(true, "正在通过电脑进入 9008...");
+        if (_currentNavTag == "step3") S3ProgressText.Text = "正在向平板发送进 9008 指令...";
+        if (_currentNavTag == "step4") S4ProgressText.Text = "正在向平板发送进 9008 指令...";
+
+        _ = Task.Run(() =>
+        {
+            EdlEnterResult res = CoreEngine.RebootToEdlAndWait(
+                20,
+                status => DispatcherQueue.TryEnqueue(() =>
+                {
+                    SetTopPill(status, isGood: false, isWarning: true);
+                    if (_currentNavTag == "step3") S3ProgressText.Text = status;
+                    if (_currentNavTag == "step4") S4ProgressText.Text = status;
+                }),
+                AppendLog);
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                if (res.Success && res.Port != null)
+                {
+                    _cachedPorts = new List<EdlPortInfo> { res.Port };
+                    if (_currentNavTag == "step2")
+                    {
+                        S2InfoBar.Severity = InfoBarSeverity.Success;
+                        S2InfoBar.Title = $"已切换至 9008 模式：{res.Port.PortName}";
+                        S2InfoBar.Message = "平板已进入 Qualcomm 9008 模式，请点击【下一步：刷 088 整包】开始刷写。";
+                    }
+                    RefreshActiveStepUI();
+                    SetTopPill($"9008 就绪: {res.Port.PortName}", isGood: true);
+                }
+                else
+                {
+                    if (_currentNavTag == "step3") S3ProgressText.Text = res.Message;
+                    if (_currentNavTag == "step4") S4ProgressText.Text = res.Message;
+                    SetTopPill("进入 9008 未完成", isGood: false, isWarning: true);
+                    await ShowMessageAsync("电脑端进入 9008 提示", res.Message);
+                }
+                TriggerBackgroundPoll();
+            });
+        });
+    }
+
     private async void OnFlash088Click(object sender, RoutedEventArgs e)
     {
         if (_cachedOfficial == null || !_cachedOfficial.IsValid)
@@ -768,27 +833,75 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (S3CmbPort.SelectedItem is not EdlPortInfo port)
+        EdlPortInfo? selectedPort = S3CmbPort.SelectedItem as EdlPortInfo;
+        bool needAutoEdl = false;
+
+        if (selectedPort == null)
         {
-            await ShowMessageAsync("未检测到 9008 端口", "请将平板完全关机，按住【音量+】插线后再试。");
-            return;
+            AdbDeviceInfo liveAdb = await Task.Run(() => CoreEngine.QueryAdbDevice(false));
+            _cachedAdb = liveAdb;
+            if (liveAdb.State == AdbConnState.Ready)
+            {
+                if (!string.Equals(liveAdb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    await ShowMessageAsync("机型不匹配，已拦截", $"检测到设备型号为 {liveAdb.Model}，仅支持 {Config.ExpectedModel}！");
+                    return;
+                }
+                needAutoEdl = true;
+            }
+            else
+            {
+                await ShowMessageAsync(
+                    "未检测到 9008 或已授权 ADB",
+                    "• 优先电脑端操作：请确保平板开机并开启 USB 调试（弹窗点允许），然后点击上方【一键进入 9008】按钮重试。\n• 备用方式：若平板无法进系统，请完全关机并按住【音量+】插线进入 9008。");
+                return;
+            }
         }
 
-        bool confirmed = await ShowConfirmAsync(
-            "确认刷写 088 官方整包",
-            $"确认使用端口 {port.PortName} 刷写官方 088 整包？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！",
-            "确认开始刷写");
+        string confirmBody = needAutoEdl
+            ? "当前检测到 ADB 设备 (TB323FU)，确认由电脑自动重启进入 9008 并刷写官方 088 整包？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！"
+            : $"确认使用端口 {selectedPort!.PortName} 刷写官方 088 整包？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！";
+
+        bool confirmed = await ShowConfirmAsync("确认刷写 088 官方整包", confirmBody, "确认开始刷写");
         if (!confirmed) return;
 
-        SetBusy(true, "正在刷写 088 整包...");
+        SetBusy(true, needAutoEdl ? "正在自动进入 9008..." : "正在刷写 088 整包...");
         S3ProgressBar.Value = 0;
-        S3ProgressText.Text = $"正在通过 {port.PortName} 引导 Sahara 并写入官方分区...";
+        S3ProgressText.Text = needAutoEdl
+            ? "正在通过 ADB 自动重启平板进入 9008..."
+            : $"正在通过 {selectedPort!.PortName} 引导 Sahara 并写入官方分区...";
 
         OfficialPackageInfo pkgSnap = _cachedOfficial;
-        string portName = port.PortName;
+        string? initialPort = selectedPort?.PortName;
 
         _ = Task.Run(() =>
         {
+            string portName = initialPort ?? string.Empty;
+            if (needAutoEdl)
+            {
+                EdlEnterResult edlRes = CoreEngine.RebootToEdlAndWait(
+                    20,
+                    st => DispatcherQueue.TryEnqueue(() => S3ProgressText.Text = st),
+                    AppendLog);
+                if (!edlRes.Success || edlRes.Port == null)
+                {
+                    DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        SetBusy(false, null);
+                        S3ProgressText.Text = edlRes.Message;
+                        await ShowMessageAsync("自动进入 9008 未完成", edlRes.Message + "\n\n可直接在电脑端点击【一键进入 9008】按钮重试。");
+                        TriggerBackgroundPoll();
+                    });
+                    return;
+                }
+                portName = edlRes.Port.PortName;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    SetTopPill("正在刷写 088 整包...", isGood: false, isWarning: true);
+                    S3ProgressText.Text = $"已进入 {portName}，正在引导 Sahara 并写入官方分区...";
+                });
+            }
+
             bool ok = CoreEngine.Flash088Full(
                 pkgSnap,
                 portName,
@@ -813,7 +926,7 @@ public sealed partial class MainWindow : Window
                         "088 官方整包刷写成功！\n\n接下来请按【首启必看】操作：\n"
                         + "1) 若停在 Recovery 提示 fs_mgr_mount_all，选 Factory data reset 格式化一次即可。\n"
                         + "2) 进桌面跳过 WiFi/账号，确认版本 2.0.12.088。\n"
-                        + "3) 再关机按住【音量+】插线进 9008，进入第 4 步刷入 Root。");
+                        + "3) 开启 USB 调试进入第 4 步，由电脑自动或点击【一键进入 9008】刷入 Root（备用：关机按音量+插线）。");
                 }
                 else
                 {
@@ -839,27 +952,75 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (S4CmbPort.SelectedItem is not EdlPortInfo port)
+        EdlPortInfo? selectedPort = S4CmbPort.SelectedItem as EdlPortInfo;
+        bool needAutoEdl = false;
+
+        if (selectedPort == null)
         {
-            await ShowMessageAsync("未检测到 9008 端口", "请先确认能进入 088 系统，再关机按住【音量+】插线进 9008。");
-            return;
+            AdbDeviceInfo liveAdb = await Task.Run(() => CoreEngine.QueryAdbDevice(false));
+            _cachedAdb = liveAdb;
+            if (liveAdb.State == AdbConnState.Ready)
+            {
+                if (!string.Equals(liveAdb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    await ShowMessageAsync("机型不匹配，已拦截", $"检测到设备型号为 {liveAdb.Model}，仅支持 {Config.ExpectedModel}！");
+                    return;
+                }
+                needAutoEdl = true;
+            }
+            else
+            {
+                await ShowMessageAsync(
+                    "未检测到 9008 或已授权 ADB",
+                    "• 优先电脑端操作：请在 088 系统内开启 USB 调试（弹窗点允许），然后点击上方【一键进入 9008】按钮重试。\n• 备用方式：也可完全关机后按住【音量+】插线进入 9008。");
+                return;
+            }
         }
 
-        bool confirmed = await ShowConfirmAsync(
-            "确认刷入 Root + 开机免小字",
-            $"确认通过 {port.PortName} 写入 init_boot_a (KernelSU) 与 efisp？\n\n请确认平板已刷完 088 并至少成功进过一次桌面（当前在 _a 槽）。",
-            "立即写入");
+        string confirmBody = needAutoEdl
+            ? "当前检测到 ADB 设备 (TB323FU)，确认由电脑自动重启进入 9008 并写入 init_boot_a (KernelSU) 与 efisp？\n\n请确认平板已刷完 088 并至少成功进过一次桌面（当前在 _a 槽）。"
+            : $"确认通过 {selectedPort!.PortName} 写入 init_boot_a (KernelSU) 与 efisp？\n\n请确认平板已刷完 088 并至少成功进过一次桌面（当前在 _a 槽）。";
+
+        bool confirmed = await ShowConfirmAsync("确认刷入 Root + 开机免小字", confirmBody, "立即写入");
         if (!confirmed) return;
 
-        SetBusy(true, "正在刷入 Root + 开机免小字...");
+        SetBusy(true, needAutoEdl ? "正在自动进入 9008..." : "正在刷入 Root + 开机免小字...");
         S4ProgressBar.Value = 0;
-        S4ProgressText.Text = $"正在通过 {port.PortName} 写入 init_boot_a + efisp...";
+        S4ProgressText.Text = needAutoEdl
+            ? "正在通过 ADB 自动重启平板进入 9008..."
+            : $"正在通过 {selectedPort!.PortName} 写入 init_boot_a + efisp...";
 
         OfficialPackageInfo pkgSnap = _cachedOfficial;
-        string portName = port.PortName;
+        string? initialPort = selectedPort?.PortName;
 
         _ = Task.Run(() =>
         {
+            string portName = initialPort ?? string.Empty;
+            if (needAutoEdl)
+            {
+                EdlEnterResult edlRes = CoreEngine.RebootToEdlAndWait(
+                    20,
+                    st => DispatcherQueue.TryEnqueue(() => S4ProgressText.Text = st),
+                    AppendLog);
+                if (!edlRes.Success || edlRes.Port == null)
+                {
+                    DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        SetBusy(false, null);
+                        S4ProgressText.Text = edlRes.Message;
+                        await ShowMessageAsync("自动进入 9008 未完成", edlRes.Message + "\n\n可直接在电脑端点击【一键进入 9008】按钮重试。");
+                        TriggerBackgroundPoll();
+                    });
+                    return;
+                }
+                portName = edlRes.Port.PortName;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    SetTopPill("正在刷入 Root + 开机免小字...", isGood: false, isWarning: true);
+                    S4ProgressText.Text = $"已进入 {portName}，正在写入 init_boot_a + efisp...";
+                });
+            }
+
             bool ok = CoreEngine.FlashRootOnly(
                 pkgSnap,
                 portName,

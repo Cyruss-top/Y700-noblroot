@@ -7,7 +7,7 @@ internal static class Config
 {
     // === 品牌与版本配置（如需二次修改，直接调整以下常量） ===
     public const string AppTitle = "Y700 五代免解BL 一键刷机工具";
-    public const string Version = "1.0.0";
+    public const string Version = "1.0.1";
     public const string Author = "菠萝味的鱼Z";
     public const string Slogan = "真正的一键自动化刷机Root工具";
     public const string Copyright = "Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved";

@@ -35,7 +35,7 @@
                     VerticalAlignment="Center">
                     <TextBlock
                         x:Name="TxtVersionBadge"
-                        Text="V1.0.0"
+                        Text="V1.0.1"
                         FontSize="11"
                         FontWeight="SemiBold"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -296,6 +296,7 @@
 
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Content="手动刷新设备" Click="OnManualRefreshClick" />
+                            <Button x:Name="S2BtnEnter9008" Content="一键进入 9008" Click="OnEnter9008Click" />
                             <Button Style="{ThemeResource AccentButtonStyle}" Content="下一步：刷 088 整包" Click="OnGoStep3Click" />
                         </StackPanel>
                     </StackPanel>
@@ -304,7 +305,7 @@
                     <StackPanel x:Name="PageStep3" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
                             <TextBlock Text="刷入 088 官方整包 (EDL 9008)" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="将平板完全关机 → 按住【音量+】不松开 → 插长边 USB 口，等待自动识别 Qualcomm HS-USB QDLoader 9008。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="已开启 USB 调试时支持自动进入或在电脑点击【一键进入 9008】；若未开调试或自动失败，也可关机按住【音量+】插长边 USB 口进入。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -313,7 +314,7 @@
                             IsClosable="False"
                             Severity="Warning"
                             Title="暂未检测到 9008 设备"
-                            Message="请完全关机并按住【音量+】插线进入 9008 模式。" />
+                            Message="请开启 USB 调试后点击【一键进入 9008】或直接点开始刷写自动进入（备用：关机按住音量+插线）。" />
 
                         <InfoBar
                             IsOpen="True"
@@ -331,11 +332,13 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="目标端口" Style="{StaticResource KeyLabelStyle}" />
-                                    <ComboBox x:Name="S3CmbPort" Grid.Column="1" HorizontalAlignment="Stretch" PlaceholderText="未检测到 9008 端口" />
-                                    <Button Grid.Column="2" Content="刷新端口" Click="OnManualRefreshClick" />
-                                    <Button Grid.Column="3" Content="装 9008 驱动 (紫罗兰)" Click="OnOpenVioletClick" />
+                                    <ComboBox x:Name="S3CmbPort" Grid.Column="1" HorizontalAlignment="Stretch" PlaceholderText="未检测到 9008 端口（支持 ADB 自动进入）" />
+                                    <Button x:Name="S3BtnEnter9008" Grid.Column="2" Content="一键进入 9008" Click="OnEnter9008Click" />
+                                    <Button Grid.Column="3" Content="刷新端口" Click="OnManualRefreshClick" />
+                                    <Button Grid.Column="4" Content="装 9008 驱动 (紫罗兰)" Click="OnOpenVioletClick" />
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">
@@ -366,7 +369,7 @@
                     <StackPanel x:Name="PageStep4" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
                             <TextBlock Text="刷入 KernelSU Root + 开机免小字 EFI" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="仅写入 LUN 4 的 init_boot_a 与 efisp（约 1 分钟）；必须确认已在 088 系统开机且处于 _a 槽后，再次关机进 9008。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="仅写入 LUN 4 的 init_boot_a 与 efisp（约 1 分钟）；确认已在 088 系统开机（_a 槽）后，可开启 USB 调试由电脑自动或点击【一键进入 9008】（备用：关机按音量+插线）。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -375,7 +378,7 @@
                             IsClosable="False"
                             Severity="Warning"
                             Title="暂未检测到 9008 设备"
-                            Message="请先确认 088 已开机正常，再完全关机并按住【音量+】插线进 9008。" />
+                            Message="确认 088 已开机正常后，开启 USB 调试可点【一键进入 9008】或直接点开始刷写自动进入（备用：关机按住音量+插线）。" />
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="10">
@@ -405,10 +408,12 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="目标端口" Style="{StaticResource KeyLabelStyle}" />
-                                    <ComboBox x:Name="S4CmbPort" Grid.Column="1" HorizontalAlignment="Stretch" PlaceholderText="未检测到 9008 端口" />
-                                    <Button Grid.Column="2" Content="刷新端口" Click="OnManualRefreshClick" />
+                                    <ComboBox x:Name="S4CmbPort" Grid.Column="1" HorizontalAlignment="Stretch" PlaceholderText="未检测到 9008 端口（支持 ADB 自动进入）" />
+                                    <Button x:Name="S4BtnEnter9008" Grid.Column="2" Content="一键进入 9008" Click="OnEnter9008Click" />
+                                    <Button Grid.Column="3" Content="刷新端口" Click="OnManualRefreshClick" />
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">

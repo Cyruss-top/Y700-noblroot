@@ -56,6 +56,14 @@ internal sealed class EdlPortInfo
     }
 }
 
+internal sealed class EdlEnterResult
+{
+    public bool Success { get; set; }
+    public EdlPortInfo? Port { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public bool FirmwareRejected { get; set; }
+}
+
 internal sealed class AppSettings
 {
     public string? CustomOfficialDir { get; set; }

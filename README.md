@@ -1,7 +1,7 @@
 # 联想拯救者 Y700 五代 (TB323FU) 免解 BL 一键刷机工具
 
 > **作者**：菠萝味的鱼Z  
-> **当前版本**：V1.0.0（原生 WinUI 3 版）  
+> **当前版本**：V1.0.1（原生 WinUI 3 版）  
 > **GitHub 仓库**：[https://github.com/Cyruss-top/Y700-noblroot](https://github.com/Cyruss-top/Y700-noblroot)
 
 一款面向 **联想拯救者 Y700 五代（`TB323FU`）** 的 **免解锁 Bootloader（全程保持 `flash.locked=1`）** 高通 EDL（9008）自动化线刷 + KernelSU Root + 开机免小字工具，采用原生 **WinUI 3 + Windows 11 设置风格** 界面。
@@ -14,11 +14,11 @@
 - **五步向导式全流程**：
   1. **准备固件**：支持一键唤起 NeatDM 断点续传下载 088 官方包（9.58 GB），支持自定义解压目录并自动填入官方密码 `FC(fv:SknR` 调用 `7zr` 解压校验。
   2. **检查机型**：通过 ADB 自动读取 `ro.product.model`、系统版本、BL 状态与活动槽位（`_a` / `_b`），拦截非 `TB323FU` 机型防止刷砖。
-  3. **刷 088 整包**：自动扫描 Qualcomm HS-USB QDLoader 9008 端口，流式调用 `QSaharaServer` + `fh_loader` 刷入官方整包并切回 `_a` 槽。
-  4. **刷入 Root + 开机免小字**：基于 `02_root_files/rawprogram4.xml` 精确写入 `init_boot_a`（KernelSU LKM 补丁）与 `efisp`（抑制未解 BL 开机小字）。
+  3. **刷 088 整包**：支持 ADB 自动重启进入 9008 或电脑端【一键进入 9008】按钮手动触发，自动扫描 Qualcomm HS-USB QDLoader 9008 端口并流式调用 `QSaharaServer` + `fh_loader` 刷入官方整包切回 `_a` 槽。
+  4. **刷入 Root + 开机免小字**：同样支持电脑端自动 / 一键进入 9008，基于 `02_root_files/rawprogram4.xml` 精确写入 `init_boot_a`（KernelSU LKM 补丁）与 `efisp`（抑制未解 BL 开机小字）。
   5. **验证与收尾**：一键校验系统版本、内核、`/proc/modules` 中 `kernelsu` 加载状态及 `su` 权限，并支持一键安装 `KSU管理器.apk`。
 - **自动检查更新与强制更新**：启动时自动检测 GitHub Releases 最新版本（亦可在「关于工具」中手动检查），支持 `[强制更新]` / `[FORCE_UPDATE]` 或 `min_version: X.Y.Z` 强制升级提示与一键下载安装。
-- **单安装包分发**：通过 Inno Setup 6 打包为自包含标准 Windows 安装程序（`Y700五代免解BL刷机工具_V1.0.0_Setup.exe`），目标电脑无需预装 `.NET 8` 或 `Windows App SDK` 运行库。
+- **单安装包分发**：通过 Inno Setup 6 打包为自包含标准 Windows 安装程序（`Y700五代免解BL刷机工具_V1.0.1_Setup.exe`），目标电脑无需预装 `.NET 8` 或 `Windows App SDK` 运行库。
 
 ---
 
@@ -39,7 +39,7 @@
 
 ```text
 ├── src/
-│   ├── v3.0-winui/            # V1.0.0 原生 WinUI 3 (.NET 8, Unpackaged Self-Contained) 源码
+│   ├── v3.0-winui/            # V1.0.1 原生 WinUI 3 (.NET 8, Unpackaged Self-Contained) 源码
 │   └── v2.0/                  # v2.0 WinForms 历史源码归档
 ├── installer/
 │   ├── Y700FlashTool.iss      # Inno Setup 6 中文安装脚本
@@ -74,7 +74,7 @@ dotnet publish src\v3.0-winui\Y700FlashTool.WinUI.csproj -c Release -r win-x64 -
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
-产物输出至：`dist\Y700五代免解BL刷机工具_V1.0.0_Setup.exe`。
+产物输出至：`dist\Y700五代免解BL刷机工具_V1.0.1_Setup.exe`。
 
 ---
 
