@@ -22,16 +22,26 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
+    private static readonly SolidColorBrush PillGoodBrush = new(Color.FromArgb(255, 16, 124, 16));
+    private static readonly SolidColorBrush PillWarnBrush = new(Color.FromArgb(255, 202, 80, 16));
+    private static readonly SolidColorBrush PillIdleBrush = new(Color.FromArgb(255, 136, 136, 136));
+
     private readonly AppSettings _settings;
     private readonly StringBuilder _logBuffer = new();
     private readonly DispatcherQueueTimer _pollTimer;
+    private readonly DispatcherQueueTimer _logFlushTimer;
     private readonly bool[] _stepCompleted = new bool[5];
 
     private int _isPolling;
     private bool _isBusy;
     private bool _isLogExpanded;
+    private bool _logDirty;
     private bool _isDialogOpen;
+    private bool _isWindowActive = true;
     private string _currentNavTag = "step1";
+    private string _lastPillText = string.Empty;
+    private bool _lastPillPulse;
+    private string _lastLogLatest = string.Empty;
 
     private OfficialPackageInfo? _cachedOfficial;
     private ArchiveInfo? _cachedArchive;
@@ -73,10 +83,26 @@ public sealed partial class MainWindow : Window
 
         _pollTimer = DispatcherQueue.CreateTimer();
         _pollTimer.Interval = TimeSpan.FromMilliseconds(2500);
-        _pollTimer.Tick += (_, _) => TriggerBackgroundPoll();
+        _pollTimer.Tick += (_, _) =>
+        {
+            if (_isWindowActive || _isBusy)
+            {
+                TriggerBackgroundPoll();
+            }
+        };
         _pollTimer.Start();
 
-        Activated += OnFirstActivated;
+        _logFlushTimer = DispatcherQueue.CreateTimer();
+        _logFlushTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _logFlushTimer.Tick += (_, _) => FlushLogBoxIfNeeded();
+
+        RootGrid.Loaded += (_, _) =>
+        {
+            MotionEffects.AttachInteractiveEffects(RootGrid);
+            MotionEffects.AnimatePageEntrance(PageStep1);
+        };
+
+        Activated += OnWindowActivated;
         AppWindow.Closing += OnAppWindowClosing;
 
         AppendLog($"[启动] {Config.AppTitle} V{Config.Version}");
@@ -86,19 +112,31 @@ public sealed partial class MainWindow : Window
 
     private bool _hasCheckedStartup;
 
-    private async void OnFirstActivated(object sender, WindowActivatedEventArgs args)
+    private async void OnWindowActivated(object sender, WindowActivatedEventArgs args)
     {
-        if (_hasCheckedStartup) return;
-        _hasCheckedStartup = true;
+        bool nowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        bool becameActive = nowActive && !_isWindowActive;
+        _isWindowActive = nowActive;
 
-        if (!Config.HasRequiredRootFiles() || !File.Exists(Config.AdbPath))
+        if (!_hasCheckedStartup)
         {
-            await ShowMessageAsync(
-                "工具包文件不完整",
-                $"未在当前工具包目录检测到完整的 02_root_files 或 04_tools\\adb\\adb.exe。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装或解压工具包。");
+            _hasCheckedStartup = true;
+
+            if (!Config.HasRequiredRootFiles() || !File.Exists(Config.AdbPath))
+            {
+                await ShowMessageAsync(
+                    "工具包文件不完整",
+                    $"未在当前工具包目录检测到完整的 02_root_files 或 04_tools\\adb\\adb.exe。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装或解压工具包。");
+            }
+
+            _ = CheckForUpdatesAsync(isManual: false);
+            return;
         }
 
-        _ = CheckForUpdatesAsync(isManual: false);
+        if (becameActive && !_isBusy)
+        {
+            TriggerBackgroundPoll();
+        }
     }
 
     private void ConfigureTitleBarAndWindow()
@@ -149,6 +187,7 @@ public sealed partial class MainWindow : Window
         else
         {
             _pollTimer.Stop();
+            _logFlushTimer.Stop();
         }
     }
 
@@ -211,6 +250,7 @@ public sealed partial class MainWindow : Window
         string next = isCurrentlyDark ? "Light" : "Dark";
         _settings.ThemePreference = next;
         Config.SaveSettings(_settings);
+        MotionEffects.AnimateRotationDegrees(ThemeToggleIcon, 0f, 360f, 320);
         ApplyThemePreference(next);
     }
 
@@ -241,6 +281,7 @@ public sealed partial class MainWindow : Window
 
     private void SwitchPage(string tag)
     {
+        bool changed = _currentNavTag != tag;
         _currentNavTag = tag;
         PageStep1.Visibility = tag == "step1" ? Visibility.Visible : Visibility.Collapsed;
         PageStep2.Visibility = tag == "step2" ? Visibility.Visible : Visibility.Collapsed;
@@ -249,6 +290,23 @@ public sealed partial class MainWindow : Window
         PageStep5.Visibility = tag == "step5" ? Visibility.Visible : Visibility.Collapsed;
         PageHelp.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
         PageAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (changed)
+        {
+            MainScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+            StackPanel? activePage = tag switch
+            {
+                "step1" => PageStep1,
+                "step2" => PageStep2,
+                "step3" => PageStep3,
+                "step4" => PageStep4,
+                "step5" => PageStep5,
+                "help" => PageHelp,
+                "about" => PageAbout,
+                _ => null
+            };
+            MotionEffects.AnimatePageEntrance(activePage);
+        }
 
         RefreshActiveStepUI();
         if (tag is "step1" or "step2" or "step3" or "step4")
@@ -259,11 +317,21 @@ public sealed partial class MainWindow : Window
 
     private void UpdateBadges()
     {
-        BadgeStep1.Visibility = _stepCompleted[0] ? Visibility.Visible : Visibility.Collapsed;
-        BadgeStep2.Visibility = _stepCompleted[1] ? Visibility.Visible : Visibility.Collapsed;
-        BadgeStep3.Visibility = _stepCompleted[2] ? Visibility.Visible : Visibility.Collapsed;
-        BadgeStep4.Visibility = _stepCompleted[3] ? Visibility.Visible : Visibility.Collapsed;
-        BadgeStep5.Visibility = _stepCompleted[4] ? Visibility.Visible : Visibility.Collapsed;
+        SetBadgeVisibility(BadgeStep1, _stepCompleted[0]);
+        SetBadgeVisibility(BadgeStep2, _stepCompleted[1]);
+        SetBadgeVisibility(BadgeStep3, _stepCompleted[2]);
+        SetBadgeVisibility(BadgeStep4, _stepCompleted[3]);
+        SetBadgeVisibility(BadgeStep5, _stepCompleted[4]);
+    }
+
+    private static void SetBadgeVisibility(InfoBadge badge, bool visible)
+    {
+        bool wasVisible = badge.Visibility == Visibility.Visible;
+        badge.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (visible && !wasVisible)
+        {
+            MotionEffects.AnimateBadgePop(badge);
+        }
     }
 
     private void SetBusy(bool busy, string? pillText)
@@ -288,13 +356,24 @@ public sealed partial class MainWindow : Window
 
     private void SetTopPill(string text, bool isGood, bool isWarning = false)
     {
+        bool textChanged = !string.Equals(_lastPillText, text, StringComparison.Ordinal);
+        _lastPillText = text;
         TxtTopPill.Text = text;
-        Color dotColor = isGood
-            ? Color.FromArgb(255, 16, 124, 16)
-            : isWarning
-                ? Color.FromArgb(255, 202, 80, 16)
-                : Color.FromArgb(255, 136, 136, 136);
-        TopPillDot.Fill = new SolidColorBrush(dotColor);
+        TopPillDot.Fill = isGood
+            ? PillGoodBrush
+            : isWarning ? PillWarnBrush : PillIdleBrush;
+
+        bool shouldPulse = _isBusy || isWarning;
+        if (shouldPulse != _lastPillPulse)
+        {
+            _lastPillPulse = shouldPulse;
+            MotionEffects.SetPulseAnimation(TopPillDot, shouldPulse);
+        }
+
+        if (textChanged)
+        {
+            MotionEffects.PulsePop(TopPillBorder);
+        }
     }
 
     private void AppendLog(string line)
@@ -319,12 +398,35 @@ public sealed partial class MainWindow : Window
         {
             _logBuffer.Remove(0, 40_000);
         }
-        TxtLogLatest.Text = rawLine.Trim();
+
+        string trimmed = rawLine.Trim();
+        if (!string.Equals(_lastLogLatest, trimmed, StringComparison.Ordinal))
+        {
+            _lastLogLatest = trimmed;
+            TxtLogLatest.Text = trimmed;
+        }
+
         if (_isLogExpanded)
         {
-            TxtLogBox.Text = _logBuffer.ToString();
-            SelectEndOfLogBox();
+            _logDirty = true;
+            if (!_logFlushTimer.IsRunning)
+            {
+                _logFlushTimer.Start();
+            }
         }
+    }
+
+    private void FlushLogBoxIfNeeded()
+    {
+        if (!_logDirty || !_isLogExpanded)
+        {
+            _logFlushTimer.Stop();
+            return;
+        }
+
+        _logDirty = false;
+        TxtLogBox.Text = _logBuffer.ToString();
+        SelectEndOfLogBox();
     }
 
     private void SelectEndOfLogBox()
@@ -343,11 +445,22 @@ public sealed partial class MainWindow : Window
     {
         _isLogExpanded = !_isLogExpanded;
         TxtLogBox.Visibility = _isLogExpanded ? Visibility.Visible : Visibility.Collapsed;
-        LogChevronIcon.Glyph = _isLogExpanded ? "\uE70D" : "\uE70E";
+        MotionEffects.AnimateRotationDegrees(
+            LogChevronIcon,
+            _isLogExpanded ? 0f : 180f,
+            _isLogExpanded ? 180f : 0f,
+            200);
+
         if (_isLogExpanded)
         {
+            _logDirty = false;
             TxtLogBox.Text = _logBuffer.ToString();
             SelectEndOfLogBox();
+            MotionEffects.AnimateSlideFadeIn(TxtLogBox, 10f, 180);
+        }
+        else
+        {
+            _logFlushTimer.Stop();
         }
     }
 
@@ -604,33 +717,47 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePortCombo(ComboBox cmb, InfoBar infoBar, List<EdlPortInfo>? ports, string modeName)
     {
-        string? prevPort = (cmb.SelectedItem as EdlPortInfo)?.PortName;
-        cmb.Items.Clear();
+        string newSig = ports == null || ports.Count == 0
+            ? string.Empty
+            : string.Join("|", ports.Select(p => p.PortName));
+        string oldSig = cmb.Items.Count == 0
+            ? string.Empty
+            : string.Join("|", cmb.Items.OfType<EdlPortInfo>().Select(p => p.PortName));
 
-        if (ports != null)
+        if (!string.Equals(newSig, oldSig, StringComparison.Ordinal))
         {
-            foreach (EdlPortInfo port in ports)
+            string? prevPort = (cmb.SelectedItem as EdlPortInfo)?.PortName;
+            cmb.Items.Clear();
+
+            if (ports != null)
             {
-                cmb.Items.Add(port);
+                foreach (EdlPortInfo port in ports)
+                {
+                    cmb.Items.Add(port);
+                }
+            }
+
+            if (cmb.Items.Count > 0)
+            {
+                int idx = 0;
+                if (!string.IsNullOrEmpty(prevPort))
+                {
+                    for (int i = 0; i < cmb.Items.Count; i++)
+                    {
+                        if (((EdlPortInfo)cmb.Items[i]).PortName == prevPort)
+                        {
+                            idx = i;
+                            break;
+                        }
+                    }
+                }
+                cmb.SelectedIndex = idx;
             }
         }
 
         if (cmb.Items.Count > 0)
         {
-            int idx = 0;
-            if (!string.IsNullOrEmpty(prevPort))
-            {
-                for (int i = 0; i < cmb.Items.Count; i++)
-                {
-                    if (((EdlPortInfo)cmb.Items[i]).PortName == prevPort)
-                    {
-                        idx = i;
-                        break;
-                    }
-                }
-            }
-
-            cmb.SelectedIndex = idx;
+            if (cmb.SelectedIndex < 0) cmb.SelectedIndex = 0;
             EdlPortInfo selected = (EdlPortInfo)cmb.SelectedItem;
             infoBar.Severity = InfoBarSeverity.Success;
             infoBar.Title = $"已自动探测到 9008 设备：{selected.PortName}";
@@ -1425,38 +1552,7 @@ public sealed partial class MainWindow : Window
         ContentDialogResult dlgRes = ContentDialogResult.None;
         try
         {
-            string notes = string.IsNullOrWhiteSpace(info.ReleaseNotes)
-                ? "详见 GitHub Release 发布说明。"
-                : info.ReleaseNotes;
-            if (notes.Length > 800)
-            {
-                notes = notes[..800] + "\n...";
-            }
-
-            string header = info.IsForceUpdate
-                ? $"当前版本 V{Config.Version} 已过期，必须升级到 {info.LatestVersion} 后才可继续使用：\n\n"
-                : $"检测到新版本 {info.LatestVersion}（当前版本 V{Config.Version}）：\n\n";
-
-            ContentDialog dlg = new()
-            {
-                XamlRoot = Content.XamlRoot,
-                Title = info.IsForceUpdate ? $"发现强制更新 {info.LatestVersion}" : $"发现新版本 {info.LatestVersion}",
-                Content = new ScrollViewer
-                {
-                    MaxHeight = 320,
-                    Content = new TextBlock
-                    {
-                        Text = header + notes,
-                        TextWrapping = TextWrapping.Wrap,
-                        IsTextSelectionEnabled = true
-                    }
-                },
-                PrimaryButtonText = "立即下载并安装",
-                SecondaryButtonText = "浏览器打开",
-                CloseButtonText = info.IsForceUpdate ? "退出程序" : "稍后再说",
-                DefaultButton = ContentDialogButton.Primary
-            };
-
+            ContentDialog dlg = UpdateDialogBuilder.CreateUpdateDialog(Content.XamlRoot, info);
             dlgRes = await dlg.ShowAsync();
         }
         catch
@@ -1513,19 +1609,8 @@ public sealed partial class MainWindow : Window
         if (Content?.XamlRoot == null) return;
 
         using CancellationTokenSource cts = new();
-        ProgressBar bar = new() { Minimum = 0, Maximum = 100, Value = 0, Width = 360 };
-        TextBlock status = new() { Text = "正在连接 GitHub 下载安装包...", TextWrapping = TextWrapping.Wrap };
-        StackPanel panel = new() { Spacing = 10 };
-        panel.Children.Add(status);
-        panel.Children.Add(bar);
-
-        ContentDialog dlDlg = new()
-        {
-            XamlRoot = Content.XamlRoot,
-            Title = $"正在下载更新 {info.LatestVersion}",
-            Content = panel,
-            CloseButtonText = "取消"
-        };
+        (ContentDialog dlDlg, ProgressBar bar, TextBlock status, TextBlock percentText, TextBlock detailText) =
+            UpdateDialogBuilder.CreateDownloadProgressDialog(Content.XamlRoot, info.LatestVersion);
 
         _isDialogOpen = true;
         string? downloadedExe = null;
@@ -1539,10 +1624,15 @@ public sealed partial class MainWindow : Window
                 {
                     downloadedExe = await UpdateChecker.DownloadInstallerAsync(
                         info.DownloadUrl,
-                        pct => DispatcherQueue.TryEnqueue(() =>
+                        (pct, readBytes, totalBytes) => DispatcherQueue.TryEnqueue(() =>
                         {
                             bar.Value = pct;
-                            status.Text = $"正在下载安装包... {pct}%";
+                            percentText.Text = $"{pct}%";
+                            status.Text = "正在从 GitHub 下载安装包...";
+                            double readMb = readBytes / 1048576.0;
+                            detailText.Text = totalBytes.HasValue && totalBytes.Value > 0
+                                ? $"已下载 {readMb:F1} MB / {(totalBytes.Value / 1048576.0):F1} MB（下载完将自动拉起安装向导）"
+                                : $"已下载 {readMb:F1} MB ...";
                         }),
                         cts.Token);
                 }

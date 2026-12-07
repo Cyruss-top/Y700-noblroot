@@ -225,9 +225,17 @@ internal static class UpdateChecker
                 RegexOptions.Singleline | RegexOptions.IgnoreCase);
             if (bodyMatch.Success)
             {
-                string stripped = Regex.Replace(bodyMatch.Groups[1].Value, "<[^>]+>", " ");
+                string html = bodyMatch.Groups[1].Value;
+                html = Regex.Replace(html, @"<h[1-4][^>]*>(.*?)</h[1-4]>", "\n### $1\n", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                html = Regex.Replace(html, @"<li[^>]*>(.*?)</li>", "\n- $1", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                html = Regex.Replace(html, @"<(?:strong|b)[^>]*>(.*?)</(?:strong|b)>", "**$1**", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                html = Regex.Replace(html, @"<code[^>]*>(.*?)</code>", "`$1`", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                html = Regex.Replace(html, @"<br\s*/?>|</p>|</tr>", "\n", RegexOptions.IgnoreCase);
+                string stripped = Regex.Replace(html, "<[^>]+>", " ");
                 stripped = WebUtility.HtmlDecode(stripped);
-                stripped = Regex.Replace(stripped, @"[ \t]+", " ").Trim();
+                stripped = Regex.Replace(stripped, @"[ \t]+\r?\n", "\n");
+                stripped = Regex.Replace(stripped, @"\n{3,}", "\n\n");
+                stripped = Regex.Replace(stripped, @"[ \t]{2,}", " ").Trim();
                 if (!string.IsNullOrWhiteSpace(stripped))
                 {
                     notes = stripped;
@@ -293,9 +301,18 @@ internal static class UpdateChecker
         return false;
     }
 
-    public static async Task<string?> DownloadInstallerAsync(
+    public static Task<string?> DownloadInstallerAsync(
         string downloadUrl,
         Action<int>? onProgress,
+        CancellationToken ct = default)
+        => DownloadInstallerAsync(
+            downloadUrl,
+            (pct, _, _) => onProgress?.Invoke(pct),
+            ct);
+
+    public static async Task<string?> DownloadInstallerAsync(
+        string downloadUrl,
+        Action<int, long, long?>? onProgress,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(downloadUrl) ||
@@ -315,6 +332,7 @@ internal static class UpdateChecker
         byte[] buffer = new byte[81920];
         long readTotal = 0;
         int lastPct = -1;
+        long lastReportedBytes = 0;
 
         while (true)
         {
@@ -326,15 +344,21 @@ internal static class UpdateChecker
             if (totalBytes.HasValue && totalBytes.Value > 0)
             {
                 int pct = (int)Math.Clamp(readTotal * 100L / totalBytes.Value, 0, 100);
-                if (pct != lastPct)
+                if (pct != lastPct || readTotal - lastReportedBytes >= 262_144)
                 {
                     lastPct = pct;
-                    onProgress?.Invoke(pct);
+                    lastReportedBytes = readTotal;
+                    onProgress?.Invoke(pct, readTotal, totalBytes);
                 }
+            }
+            else if (readTotal - lastReportedBytes >= 262_144)
+            {
+                lastReportedBytes = readTotal;
+                onProgress?.Invoke(0, readTotal, null);
             }
         }
 
-        onProgress?.Invoke(100);
+        onProgress?.Invoke(100, readTotal, totalBytes ?? readTotal);
         return tempPath;
     }
 

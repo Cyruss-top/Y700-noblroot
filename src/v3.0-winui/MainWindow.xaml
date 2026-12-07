@@ -168,7 +168,7 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <ScrollViewer Padding="28,16,28,24" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer x:Name="MainScrollViewer" Padding="28,16,28,24" VerticalScrollBarVisibility="Auto">
                 <Grid MaxWidth="860" HorizontalAlignment="Stretch">
 
                     <!-- Page 1: 准备系统包 -->
