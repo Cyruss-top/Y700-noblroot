@@ -1,7 +1,7 @@
 # 联想拯救者 Y700 五代 (TB323FU) 免解 BL 一键刷机工具
 
 > **作者**：菠萝味的鱼Z  
-> **当前版本**：V1.0.1（原生 WinUI 3 版）  
+> **当前版本**：V1.0.2（极简纯净 WinUI 3 版 · 仅保留简体中文）  
 > **GitHub 仓库**：[https://github.com/Cyruss-top/Y700-noblroot](https://github.com/Cyruss-top/Y700-noblroot)
 
 一款面向 **联想拯救者 Y700 五代（`TB323FU`）** 的 **免解锁 Bootloader（全程保持 `flash.locked=1`）** 高通 EDL（9008）自动化线刷 + KernelSU Root + 开机免小字工具，采用原生 **WinUI 3 + Windows 11 设置风格** 界面。
@@ -18,7 +18,7 @@
   4. **刷入 Root + 自定义 KSU 版本与管理器安装**：同样支持电脑端自动 / 一键进入 9008，支持选择自定义 KSU Root 镜像（`.img`，<= 8 MB）或使用默认内置镜像写入 `init_boot_a` 与 `efisp`；支持在第 4 步直接选择自定义 KSU 管理器 APK 安装到平板（未自定义时默认自动获取 GitHub 官方最新版 `tiann/KernelSU`，离线兜底 `v3.3.1`）。
   5. **验证与收尾**：一键校验系统版本、内核、`/proc/modules` 中 `kernelsu` 加载状态及 `su` 权限，并支持补装 KSU 管理器 APK。
 - **自动检查更新与强制更新**：启动时自动检测 GitHub Releases 最新版本（亦可在「关于工具」中手动检查），支持 `[强制更新]` / `[FORCE_UPDATE]` 或 `min_version: X.Y.Z` 强制升级提示与一键下载安装。
-- **单安装包分发**：通过 Inno Setup 6 打包为自包含标准 Windows 安装程序（`Y700五代免解BL刷机工具_V1.0.1_Setup.exe`），目标电脑无需预装 `.NET 8` 或 `Windows App SDK` 运行库。
+- **单安装包分发（极简纯净瘦身版）**：移除全部闭源/大体积第三方外置工具并仅保留简体中文界面，通过 Inno Setup 6 打包为轻量化 Windows 安装程序（`Y700五代免解BL刷机工具_V1.0.2_Setup.exe`）；首次启动弹窗按需从官方源 / GitHub（支持国内镜像加速切换）下载 ADB（必选）、7zr、NDM、KernelSU APK 与紫罗兰工具箱。
 
 ---
 
@@ -39,7 +39,7 @@
 
 ```text
 ├── src/
-│   ├── v3.0-winui/            # V1.0.1 原生 WinUI 3 (.NET 8, Unpackaged Self-Contained) 源码
+│   ├── v3.0-winui/            # V1.0.2 原生 WinUI 3 (.NET 8, 极简纯净仅简体中文) 源码
 │   └── v2.0/                  # v2.0 WinForms 历史源码归档
 ├── installer/
 │   ├── Y700FlashTool.iss      # Inno Setup 6 中文安装脚本
@@ -70,11 +70,11 @@ dotnet publish src\v3.0-winui\Y700FlashTool.WinUI.csproj -c Release -r win-x64 -
 ```
 
 ### 一键打包安装程序
-在工作区已备齐 `02_root_files/` 与 `04_tools/` 运行依赖后执行：
+在工作区已备齐 `02_root_files/` 核心载荷后执行：
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
-产物输出至：`dist\Y700五代免解BL刷机工具_V1.0.1_Setup.exe`。
+产物输出至：`dist\Y700五代免解BL刷机工具_V1.0.2_Setup.exe`。
 
 ---
 

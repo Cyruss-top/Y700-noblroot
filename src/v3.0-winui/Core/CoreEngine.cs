@@ -487,7 +487,8 @@ internal static class CoreEngine
             string pwdArg = string.IsNullOrEmpty(effectivePwd) ? string.Empty : $"-p\"{effectivePwd}\" ";
             string args = $"x -y {pwdArg}-bsp1 -o\"{extractDir}\" \"{archivePath}\"";
 
-            int rc = RunStreamingProcess(Config.SevenZrPath, args, Config.ToolsDir, line =>
+            string sevenZrWorkDir = Path.GetDirectoryName(Config.SevenZrPath) ?? Config.KitDir;
+            int rc = RunStreamingProcess(Config.SevenZrPath, args, sevenZrWorkDir, line =>
             {
                 Match m = Regex.Match(line, @"\b(\d{1,3})%");
                 if (m.Success && int.TryParse(m.Groups[1].Value, out int pct) && pct >= 0 && pct <= 100)
@@ -595,10 +596,11 @@ internal static class CoreEngine
     }
 
     public static bool InstallKsuApk(Action<string>? log)
-        => ResolveAndInstallKsuApk(null, null, null, log).Success;
+        => ResolveAndInstallKsuApk(null, true, null, null, log).Success;
 
     public static KsuApkInstallResult ResolveAndInstallKsuApk(
         string? customApkPath,
+        bool useChinaMirror,
         Action<string>? onStatus,
         Action<int>? onDownloadProgress,
         Action<string>? log)
@@ -608,7 +610,7 @@ internal static class CoreEngine
             return new KsuApkInstallResult
             {
                 Success = false,
-                Message = "找不到 adb.exe：" + Config.AdbPath
+                Message = "未安装 ADB 运行环境，请点击右上角【环境管理】下载安装 ADB 后重试。"
             };
         }
 
@@ -645,7 +647,7 @@ internal static class CoreEngine
         else
         {
             onStatus?.Invoke("正在检查 GitHub 官方 KernelSU 最新版...");
-            (string tag, string apkName, string downloadUrl) = ResolveLatestKernelSuApkMetadata(log);
+            (string tag, string apkName, string downloadUrl) = EnvironmentManager.ResolveLatestKernelSuAssetSync(useChinaMirror, log);
             Directory.CreateDirectory(Config.CacheDir);
             string cachedPath = Path.Combine(Config.CacheDir, apkName);
 
@@ -658,31 +660,50 @@ internal static class CoreEngine
             else
             {
                 onStatus?.Invoke($"正在下载官方 KernelSU {tag} ({apkName})...");
-                log?.Invoke($"[KSU APK] 开始下载：{downloadUrl}");
-                if (DownloadFileWithProgress(downloadUrl, cachedPath, onDownloadProgress, log))
+                List<string> candidates = Config.BuildGitHubDownloadCandidates(downloadUrl, useChinaMirror);
+                (bool dlOk, _) = EnvironmentManager.DownloadWithFallbackAsync(
+                    candidates,
+                    cachedPath,
+                    requirePeHeader: false,
+                    minBytes: 1_000_000,
+                    (pct, _, _) => onDownloadProgress?.Invoke(pct),
+                    log,
+                    CancellationToken.None).GetAwaiter().GetResult();
+
+                if (dlOk)
                 {
                     resolvedApk = cachedPath;
                     sourceLabel = $"官方 GitHub {tag}";
                 }
-                else if (File.Exists(Config.KsuBackupApkPath))
-                {
-                    resolvedApk = Config.KsuBackupApkPath;
-                    sourceLabel = "离线兜底内置 v3.3.1 (KSU管理器_备用.apk)";
-                    log?.Invoke($"[KSU APK] 在线下载失败，回退至本地内置：{resolvedApk}");
-                }
-                else if (File.Exists(Config.KsuApkPath))
-                {
-                    resolvedApk = Config.KsuApkPath;
-                    sourceLabel = "离线兜底内置 (KSU管理器.apk)";
-                    log?.Invoke($"[KSU APK] 在线下载失败，回退至本地内置：{resolvedApk}");
-                }
                 else
                 {
-                    return new KsuApkInstallResult
+                    string? anyCached = Config.GetLatestCachedKsuApkPath();
+                    if (!string.IsNullOrEmpty(anyCached))
                     {
-                        Success = false,
-                        Message = $"无法从 GitHub 下载 KernelSU ({tag})，且本地未找到兜底 APK，请检查网络或手动选择自定义 APK。"
-                    };
+                        resolvedApk = anyCached;
+                        sourceLabel = $"本地缓存 ({Path.GetFileName(anyCached)})";
+                        log?.Invoke($"[KSU APK] 在线下载失败，回退至已缓存版本：{resolvedApk}");
+                    }
+                    else if (File.Exists(Config.KsuBackupApkPath))
+                    {
+                        resolvedApk = Config.KsuBackupApkPath;
+                        sourceLabel = "本地兜底内置 v3.3.1 (KSU管理器_备用.apk)";
+                        log?.Invoke($"[KSU APK] 在线下载失败，回退至本地内置：{resolvedApk}");
+                    }
+                    else if (File.Exists(Config.KsuApkPath))
+                    {
+                        resolvedApk = Config.KsuApkPath;
+                        sourceLabel = "本地兜底内置 (KSU管理器.apk)";
+                        log?.Invoke($"[KSU APK] 在线下载失败，回退至本地内置：{resolvedApk}");
+                    }
+                    else
+                    {
+                        return new KsuApkInstallResult
+                        {
+                            Success = false,
+                            Message = $"无法从 GitHub 下载 KernelSU ({tag})，且本地未缓存 APK。可点击右上角【环境管理】切换下载线路，或手动选择自定义 APK。"
+                        };
+                    }
                 }
             }
         }
@@ -706,126 +727,6 @@ internal static class CoreEngine
                 ? $"安装成功！来源：{sourceLabel}"
                 : $"adb install 返回错误码 {rc}，请展开底部详细日志排查。"
         };
-    }
-
-    private static (string tag, string apkName, string downloadUrl) ResolveLatestKernelSuApkMetadata(Action<string>? log)
-    {
-        try
-        {
-            using HttpClientHandler noRedirectHandler = new() { AllowAutoRedirect = false };
-            using HttpClient noRedirect = new(noRedirectHandler) { Timeout = TimeSpan.FromSeconds(6) };
-            noRedirect.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
-
-            using HttpRequestMessage req = new(HttpMethod.Get, Config.KernelSuReleasesLatestPage);
-            using HttpResponseMessage resp = noRedirect.Send(req, HttpCompletionOption.ResponseHeadersRead);
-            string? tag = null;
-            if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location != null)
-            {
-                string loc = resp.Headers.Location.IsAbsoluteUri
-                    ? resp.Headers.Location.ToString()
-                    : new Uri(new Uri("https://github.com"), resp.Headers.Location).ToString();
-                int idx = loc.LastIndexOf("/releases/tag/", StringComparison.OrdinalIgnoreCase);
-                if (idx >= 0)
-                {
-                    tag = Uri.UnescapeDataString(loc[(idx + "/releases/tag/".Length)..].TrimEnd('/'));
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(tag))
-            {
-                using HttpClient web = new() { Timeout = TimeSpan.FromSeconds(8) };
-                web.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
-                string expandedUrl = $"https://github.com/tiann/KernelSU/releases/expanded_assets/{Uri.EscapeDataString(tag)}";
-                string html = web.GetStringAsync(expandedUrl).GetAwaiter().GetResult();
-                Match m = Regex.Match(html, @"href=""([^""]*/releases/download/[^""]+\.apk)""", RegexOptions.IgnoreCase);
-                if (m.Success)
-                {
-                    string href = WebUtility.HtmlDecode(m.Groups[1].Value);
-                    string fullUrl = href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-                        ? href
-                        : "https://github.com" + href;
-                    string apkName = Path.GetFileName(new Uri(fullUrl).AbsolutePath);
-                    log?.Invoke($"[KSU APK] 解析到官方最新版：{tag} -> {apkName}");
-                    return (tag, apkName, fullUrl);
-                }
-            }
-
-            using HttpClient api = new() { Timeout = TimeSpan.FromSeconds(8) };
-            api.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
-            api.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            string json = api.GetStringAsync(Config.KernelSuReleasesLatestApi).GetAwaiter().GetResult();
-            using JsonDocument doc = JsonDocument.Parse(json);
-            string apiTag = doc.RootElement.TryGetProperty("tag_name", out JsonElement tagEl)
-                ? (tagEl.GetString() ?? Config.KernelSuFallbackTag)
-                : Config.KernelSuFallbackTag;
-            if (doc.RootElement.TryGetProperty("assets", out JsonElement assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement asset in assetsEl.EnumerateArray())
-                {
-                    string name = asset.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
-                    string url = asset.TryGetProperty("browser_download_url", out JsonElement uEl) ? (uEl.GetString() ?? string.Empty) : string.Empty;
-                    if (name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(url))
-                    {
-                        log?.Invoke($"[KSU APK] 通过 API 解析到官方最新版：{apiTag} -> {name}");
-                        return (apiTag, name, url);
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            log?.Invoke($"[KSU APK] 查询官方最新版失败（将回退 v3.3.1）：{ex.Message}");
-        }
-
-        return (Config.KernelSuFallbackTag, Config.KernelSuFallbackApkName, Config.KernelSuFallbackApkUrl);
-    }
-
-    private static bool DownloadFileWithProgress(string url, string destPath, Action<int>? onProgress, Action<string>? log)
-    {
-        string partPath = destPath + ".part";
-        try
-        {
-            using HttpClient client = new() { Timeout = TimeSpan.FromMinutes(3) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
-            using HttpResponseMessage resp = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-            resp.EnsureSuccessStatusCode();
-
-            long? total = resp.Content.Headers.ContentLength;
-            using Stream input = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-            using (FileStream output = new(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
-            {
-                byte[] buf = new byte[65536];
-                long readSum = 0;
-                int lastPct = -1;
-                while (true)
-                {
-                    int n = input.Read(buf, 0, buf.Length);
-                    if (n <= 0) break;
-                    output.Write(buf, 0, n);
-                    readSum += n;
-                    if (total.HasValue && total.Value > 0)
-                    {
-                        int pct = (int)Math.Clamp(readSum * 100L / total.Value, 0, 100);
-                        if (pct != lastPct)
-                        {
-                            lastPct = pct;
-                            onProgress?.Invoke(pct);
-                        }
-                    }
-                }
-            }
-
-            if (File.Exists(destPath)) File.Delete(destPath);
-            File.Move(partPath, destPath);
-            onProgress?.Invoke(100);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            log?.Invoke($"[KSU APK] 下载失败：{ex.Message}");
-            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
-            return false;
-        }
     }
 
     private static string RunSimpleAdb(string args, int timeoutMs)

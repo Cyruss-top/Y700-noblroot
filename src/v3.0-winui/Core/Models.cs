@@ -87,5 +87,7 @@ internal sealed class AppSettings
     public string? CustomArchivePassword { get; set; }
     public string? CustomKsuImgPath { get; set; }
     public string? CustomKsuApkPath { get; set; }
+    public bool EnvSetupCompleted { get; set; }
+    public bool UseChinaMirror { get; set; } = true;
     public string ThemePreference { get; set; } = "System";
 }

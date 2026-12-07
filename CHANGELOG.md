@@ -1,5 +1,18 @@
 # 更新日志 (Changelog)
 
+## V1.0.2 (2026-12-07)
+
+### 极简纯净版瘦身与环境按需下载
+- **安装包极简瘦身**：正式移除随包捆绑的 `紫罗兰工具箱`、`NDM`、`KSU管理器.apk`、`adb.exe` 与 `7zr.exe`，仅保留程序本体与 `02_root_files` 核心载荷。
+- **仅保留简体中文**：通过 `<SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>` 与打包脚本清理 70+ 国外语 `.mui` 卫星资源，安装体积与文件数量显著下降。
+- **首次启动运行环境勾选下载弹窗**：
+  - 首次打开自动弹出 Fluent 卡片式环境准备弹窗（顶部标题栏【环境管理】及帮助页可随时再次呼出），下载内容保存至 `%LocalAppData%\Y700FlashTool\tools` 与 `cache`，后续升级免重复下载；
+  - **ADB 平台工具**设为**必须勾选**（锁定不可取消），自动从 Google 官方直链（`dl.google.com`，中国大陆实测可直连）下载并提取 `adb.exe` 与依赖 DLL；
+  - **7-Zip (`7zr.exe`)** 从 7-Zip 官方源按需下载，**NDM** 通过 NFD 云解析直链（`https://lz.qaiu.top/d/fj/rdgPrdUl`）按需下载，**KernelSU 管理器 APK** 从 `tiann/KernelSU` 官方 GitHub 最新版下载（兜底 `v3.3.1`），**紫罗兰工具箱**从作者 GitHub 官方仓库（`Smart-Paocai/VioletToolBox`）按需下载；
+  - 支持在环境弹窗内一键切换 **「国内镜像加速」**（`gh-proxy.com` / `gh-proxy.org` / `hk.gh-proxy.com` 自动故障转移）或 **「官方直链」**，并在使用未安装组件时自动提示一键跳转环境管理补全。
+
+---
+
 ## V1.0.1 (2026-12-07)
 
 ### 新增功能

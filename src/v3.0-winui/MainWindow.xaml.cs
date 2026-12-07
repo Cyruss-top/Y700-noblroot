@@ -122,11 +122,21 @@ public sealed partial class MainWindow : Window
         {
             _hasCheckedStartup = true;
 
-            if (!Config.HasRequiredRootFiles() || !File.Exists(Config.AdbPath))
+            if (!Config.HasRequiredRootFiles())
             {
                 await ShowMessageAsync(
-                    "工具包文件不完整",
-                    $"未在当前工具包目录检测到完整的 02_root_files 或 04_tools\\adb\\adb.exe。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装或解压工具包。");
+                    "核心载荷文件缺失",
+                    $"未在当前工具包目录检测到完整的 02_root_files。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装工具包。");
+            }
+
+            if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb) || !_settings.EnvSetupCompleted)
+            {
+                await OpenEnvSetupDialogAsync(isFirstRun: true);
+                if (EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb) && !_settings.EnvSetupCompleted)
+                {
+                    _settings.EnvSetupCompleted = true;
+                    Config.SaveSettings(_settings);
+                }
             }
 
             _ = CheckForUpdatesAsync(isManual: false);
@@ -339,6 +349,7 @@ public sealed partial class MainWindow : Window
         _isBusy = busy;
         S1BtnPrimary.IsEnabled = !busy;
         S1BtnDownload088.IsEnabled = !busy;
+        BtnEnvManager.IsEnabled = !busy;
         S2BtnEnter9008.IsEnabled = !busy;
         S3BtnEnter9008.IsEnabled = !busy;
         S4BtnEnter9008.IsEnabled = !busy;
@@ -814,10 +825,73 @@ public sealed partial class MainWindow : Window
         await LaunchDownloadWithNdmAsync(rawUrl, "自定义系统包");
     }
 
+    private async void OnOpenEnvManagerClick(object sender, RoutedEventArgs e)
+    {
+        await OpenEnvSetupDialogAsync(isFirstRun: false);
+    }
+
+    private async Task OpenEnvSetupDialogAsync(bool isFirstRun, EnvComponentId? highlight = null)
+    {
+        while (_isDialogOpen)
+        {
+            await Task.Delay(180);
+        }
+        if (Content?.XamlRoot == null) return;
+
+        _isDialogOpen = true;
+        try
+        {
+            bool changed = await EnvSetupDialogBuilder.ShowAsync(
+                Content.XamlRoot,
+                DispatcherQueue,
+                _settings,
+                isFirstRun,
+                AppendLog,
+                highlight);
+
+            if (EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb) && !_settings.EnvSetupCompleted)
+            {
+                _settings.EnvSetupCompleted = true;
+                Config.SaveSettings(_settings);
+            }
+
+            if (changed)
+            {
+                UpdateStep4PayloadStatus();
+                TriggerBackgroundPoll();
+            }
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+    }
+
+    private async Task<bool> EnsureEnvComponentReadyAsync(EnvComponentId id, string title, string promptMsg)
+    {
+        if (EnvironmentManager.IsComponentInstalled(id)) return true;
+
+        bool openMgr = await ShowConfirmAsync(title, promptMsg, "打开环境管理下载");
+        if (!openMgr) return false;
+
+        await OpenEnvSetupDialogAsync(isFirstRun: false, highlight: id);
+        return EnvironmentManager.IsComponentInstalled(id);
+    }
+
     private async Task LaunchDownloadWithNdmAsync(string? customUrl, string label)
     {
         string urlToUse = string.IsNullOrWhiteSpace(customUrl) ? Config.DownloadUrlEncoded : customUrl.Trim();
         CopyToClipboard(urlToUse);
+
+        if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Ndm))
+        {
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.Ndm,
+                "尚未安装 NeatDM 下载器",
+                "极简纯净版未内置 NeatDM.exe（下载直链已帮你复制到剪贴板）。\n\n是否现在打开【环境管理】一键下载 NeatDM，或点取消用浏览器自行下载？");
+            if (!ready) return;
+        }
+
         if (CoreEngine.LaunchNdmDownload(customUrl, AppendLog))
         {
             await ShowMessageAsync(
@@ -951,8 +1025,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void StartArchiveExtraction(string archivePath)
+    private async void StartArchiveExtraction(string archivePath)
     {
+        if (!archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            && !EnvironmentManager.IsComponentInstalled(EnvComponentId.SevenZr))
+        {
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.SevenZr,
+                "尚未安装 7zr.exe 解压引擎",
+                "极简纯净版未内置 7zr.exe，自动解压 .7z 固件包前需先下载（约 0.6 MB）。\n\n是否立即打开【环境管理】一键下载 7zr.exe？");
+            if (!ready) return;
+        }
+
         string? targetRoot = _settings.ExtractRootDir;
         string pwdText = S1TxtArchivePwd.Text ?? string.Empty;
         _settings.CustomArchivePassword = pwdText;
@@ -963,7 +1047,7 @@ public sealed partial class MainWindow : Window
         S1ProgressHost.Visibility = Visibility.Visible;
         S1ProgressText.Text = $"正在解压 {Path.GetFileName(archivePath)}（请保持磁盘空间充足，耐心等待）...";
 
-        Task.Run(() =>
+        _ = Task.Run(() =>
         {
             bool ok = CoreEngine.ExtractArchiveSync(
                 archivePath,
@@ -1011,8 +1095,17 @@ public sealed partial class MainWindow : Window
     private void OnGoStep4Click(object sender, RoutedEventArgs e) => SelectNavStep(3);
     private void OnGoStep5Click(object sender, RoutedEventArgs e) => SelectNavStep(4);
 
-    private void OnEnter9008Click(object sender, RoutedEventArgs e)
+    private async void OnEnter9008Click(object sender, RoutedEventArgs e)
     {
+        if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb))
+        {
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.Adb,
+                "尚未安装 ADB 必选组件",
+                "电脑端自动/一键进入 9008 需要 ADB 组件，是否立即打开【环境管理】从 Google 官方源下载？");
+            if (!ready) return;
+        }
+
         SetBusy(true, "正在通过电脑进入 9008...");
         if (_currentNavTag == "step3") S3ProgressText.Text = "正在向平板发送进 9008 指令...";
         if (_currentNavTag == "step4") S4ProgressText.Text = "正在向平板发送进 9008 指令...";
@@ -1358,10 +1451,19 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void OnVerifyClick(object sender, RoutedEventArgs e)
+    private async void OnVerifyClick(object sender, RoutedEventArgs e)
     {
+        if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb))
+        {
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.Adb,
+                "尚未安装 ADB 必选组件",
+                "验证设备 Root 状态需要先安装 ADB 必选组件，是否立即打开【环境管理】下载？");
+            if (!ready) return;
+        }
+
         SetBusy(true, "正在验证设备 Root 状态...");
-        Task.Run(() =>
+        _ = Task.Run(() =>
         {
             AdbDeviceInfo adb = CoreEngine.QueryAdbDevice(includeRootChecks: true);
             DispatcherQueue.TryEnqueue(() =>
@@ -1410,8 +1512,17 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void OnInstallKsuClick(object sender, RoutedEventArgs e)
+    private async void OnInstallKsuClick(object sender, RoutedEventArgs e)
     {
+        if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb))
+        {
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.Adb,
+                "尚未安装 ADB 必选组件",
+                "安装 KSU 管理器到平板需要先安装 ADB 必选组件，是否立即打开【环境管理】下载？");
+            if (!ready) return;
+        }
+
         string? customApk = _settings.CustomKsuApkPath;
         SetBusy(true, "正在准备并安装 KSU 管理器...");
         S4ApkProgressBar.Visibility = Visibility.Visible;
@@ -1424,6 +1535,7 @@ public sealed partial class MainWindow : Window
         {
             KsuApkInstallResult res = CoreEngine.ResolveAndInstallKsuApk(
                 customApk,
+                _settings.UseChinaMirror,
                 st => DispatcherQueue.TryEnqueue(() =>
                 {
                     SetTopPill(st, isGood: false, isWarning: true);
@@ -1449,10 +1561,13 @@ public sealed partial class MainWindow : Window
 
     private async void OnOpenVioletClick(object sender, RoutedEventArgs e)
     {
-        if (!File.Exists(Config.VioletToolPath))
+        if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Violet))
         {
-            await ShowMessageAsync("未找到工具", $"未找到：{Config.VioletToolPath}");
-            return;
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.Violet,
+                "尚未下载紫罗兰工具箱",
+                "极简纯净版未内置紫罗兰工具箱（约 33 MB）。\n\n是否立即打开【环境管理】从作者 GitHub 官方仓库 (Smart-Paocai/VioletToolBox) 一键下载最新版本？");
+            if (!ready) return;
         }
 
         try

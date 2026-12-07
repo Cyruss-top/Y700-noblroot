@@ -20,7 +20,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "=== [3/4] Staging runtime payload (精简实用版) ==="
+Write-Host "=== [3/4] Staging runtime payload (极简纯净版 · 仅保留简体中文) ==="
 Copy-Item -Force (Join-Path $kitRoot "00_先看这里_使用说明.txt") $stageApp
 
 $dstRootFiles = Join-Path $stageApp "02_root_files"
@@ -36,21 +36,10 @@ foreach ($name in @("00_下载说明_先看我.txt", "088_download.url", "088_�
     }
 }
 
-$dstTools = Join-Path $stageApp "04_tools"
-$dstAdb = Join-Path $dstTools "adb"
-$dstNdm = Join-Path $dstTools "ndm"
-$dstApks = Join-Path $dstTools "apks"
-New-Item -ItemType Directory -Force -Path $dstAdb, $dstNdm, $dstApks | Out-Null
-
-Copy-Item -Force -Recurse (Join-Path $kitRoot "04_tools\adb\*") $dstAdb
-Copy-Item -Force (Join-Path $kitRoot "04_tools\7zr.exe") $dstTools
-Copy-Item -Force (Join-Path $kitRoot "04_tools\ndm\NeatDM.exe") $dstNdm
-Copy-Item -Force (Join-Path $kitRoot "04_tools\apks\KSU管理器.apk") $dstApks
-$ksuBackupApk = Join-Path $kitRoot "04_tools\apks\KSU管理器_备用.apk"
-if (Test-Path $ksuBackupApk) {
-    Copy-Item -Force $ksuBackupApk $dstApks
-}
-Copy-Item -Force (Join-Path $kitRoot "04_tools\紫罗兰工具箱V3.2.exe") $dstTools
+Write-Host "=== [3.5/4] Stripping non-zh-CN locale MUI folders ==="
+Get-ChildItem -Path $stageApp -Directory | Where-Object {
+    $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -ne 'zh-CN'
+} | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # Ensure UTF-8 BOM on .iss and .isl so Inno Setup 6 reads Chinese strings cleanly
 foreach ($f in @($issPath, (Join-Path $installerDir "ChineseSimplified.isl"))) {
@@ -76,7 +65,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }
 
-$setupExe = Join-Path $distDir "Y700五代免解BL刷机工具_V1.0.1_Setup.exe"
+$setupExe = Join-Path $distDir "Y700五代免解BL刷机工具_V1.0.2_Setup.exe"
 if (-not (Test-Path $setupExe)) {
     throw "Expected output installer not found: $setupExe"
 }

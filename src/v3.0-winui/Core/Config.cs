@@ -7,7 +7,7 @@ internal static class Config
 {
     // === 品牌与版本配置（如需二次修改，直接调整以下常量） ===
     public const string AppTitle = "Y700 五代免解BL 一键刷机工具";
-    public const string Version = "1.0.1";
+    public const string Version = "1.0.2";
     public const string Author = "菠萝味的鱼Z";
     public const string Slogan = "真正的一键自动化刷机Root工具";
     public const string Copyright = "Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved";
@@ -30,6 +30,22 @@ internal static class Config
     public const string KernelSuFallbackApkUrl = "https://github.com/tiann/KernelSU/releases/download/v3.3.1/KernelSU_v3.3.1_32680-release.apk";
     public const long MaxInitBootBytes = 8L * 1024 * 1024;
 
+    // === 运行环境组件下载配置（V1.0.2 极简纯净版按需下载） ===
+    public const string AdbPlatformToolsUrl = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
+    public const string SevenZrDirectUrl = "https://www.7-zip.org/a/7zr.exe";
+    public const string NdmDirectUrl = "https://lz.qaiu.top/d/fj/rdgPrdUl";
+    public const string VioletReleasesLatestPage = "https://github.com/Smart-Paocai/VioletToolBox/releases/latest";
+    public const string VioletReleasesLatestApi = "https://api.github.com/repos/Smart-Paocai/VioletToolBox/releases/latest";
+    public const string VioletFallbackTag = "v3.7.0";
+    public const string VioletFallbackExeUrl = "https://github.com/Smart-Paocai/VioletToolBox/releases/download/v3.7.0/V3.7_Release.exe";
+
+    public static readonly string[] GitHubMirrors =
+    {
+        "https://gh-proxy.com/",
+        "https://gh-proxy.org/",
+        "https://hk.gh-proxy.com/"
+    };
+
     // === 目标机型基线 ===
     public const string ExpectedModel = "TB323FU";
     public const string ExpectedVersion = "ZUXOS_2.0.12.088_260610_PRC";
@@ -42,12 +58,64 @@ internal static class Config
     public static string RootFilesDir => Path.Combine(KitDir, "02_root_files");
     public static string OfficialDir => Path.Combine(KitDir, "03_088_official");
     public static string ToolsDir => Path.Combine(KitDir, "04_tools");
-    public static string AdbPath => Path.Combine(ToolsDir, "adb", "adb.exe");
-    public static string NdmPath => Path.Combine(ToolsDir, "ndm", "NeatDM.exe");
-    public static string SevenZrPath => Path.Combine(ToolsDir, "7zr.exe");
+    public static string UserToolsDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Y700FlashTool",
+        "tools");
+
+    public static string UserAdbDir => Path.Combine(UserToolsDir, "adb");
+    public static string UserAdbPath => Path.Combine(UserAdbDir, "adb.exe");
+    public static string UserNdmPath => Path.Combine(UserToolsDir, "ndm", "NeatDM.exe");
+    public static string UserSevenZrPath => Path.Combine(UserToolsDir, "7zr.exe");
+    public static string UserVioletToolPath => Path.Combine(UserToolsDir, "VioletToolBox.exe");
+
+    public static string LegacyAdbPath => Path.Combine(ToolsDir, "adb", "adb.exe");
+    public static string LegacyNdmPath => Path.Combine(ToolsDir, "ndm", "NeatDM.exe");
+    public static string LegacySevenZrPath => Path.Combine(ToolsDir, "7zr.exe");
+    public static string LegacyVioletToolPath => Path.Combine(ToolsDir, "紫罗兰工具箱V3.2.exe");
+
+    public static string AdbPath => File.Exists(UserAdbPath) ? UserAdbPath : LegacyAdbPath;
+    public static string NdmPath => File.Exists(UserNdmPath) ? UserNdmPath : LegacyNdmPath;
+    public static string SevenZrPath => File.Exists(UserSevenZrPath) ? UserSevenZrPath : LegacySevenZrPath;
     public static string KsuApkPath => Path.Combine(ToolsDir, "apks", "KSU管理器.apk");
     public static string KsuBackupApkPath => Path.Combine(ToolsDir, "apks", "KSU管理器_备用.apk");
-    public static string VioletToolPath => Path.Combine(ToolsDir, "紫罗兰工具箱V3.2.exe");
+    public static string VioletToolPath => File.Exists(UserVioletToolPath) ? UserVioletToolPath : LegacyVioletToolPath;
+
+    public static string? GetLatestCachedKsuApkPath()
+    {
+        try
+        {
+            if (!Directory.Exists(CacheDir)) return null;
+            FileInfo? fi = new DirectoryInfo(CacheDir)
+                .GetFiles("*.apk")
+                .Where(f => f.Length > 100_000)
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault();
+            return fi?.FullName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static List<string> BuildGitHubDownloadCandidates(string originalUrl, bool useChinaMirror)
+    {
+        List<string> list = new();
+        if (useChinaMirror)
+        {
+            foreach (string mirror in GitHubMirrors)
+            {
+                list.Add(mirror + originalUrl);
+            }
+            list.Add(originalUrl);
+        }
+        else
+        {
+            list.Add(originalUrl);
+        }
+        return list;
+    }
 
     public static string CacheDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

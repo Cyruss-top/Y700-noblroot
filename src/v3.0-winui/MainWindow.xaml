@@ -35,7 +35,7 @@
                     VerticalAlignment="Center">
                     <TextBlock
                         x:Name="TxtVersionBadge"
-                        Text="V1.0.1"
+                        Text="V1.0.2"
                         FontSize="11"
                         FontWeight="SemiBold"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -45,8 +45,20 @@
             <!-- 中间可拖动区域 -->
             <Grid x:Name="AppTitleBarDragArea" Grid.Column="1" Background="Transparent" />
 
-            <!-- 右侧实时状态胶囊 + 主题切换（位于系统窗口按钮左侧） -->
+            <!-- 右侧环境管理 + 实时状态胶囊 + 主题切换（位于系统窗口按钮左侧） -->
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0">
+                <Button
+                    x:Name="BtnEnvManager"
+                    Click="OnOpenEnvManagerClick"
+                    ToolTipService.ToolTip="管理与下载运行环境组件 (ADB / 7zr / NDM / KSU / 紫罗兰)"
+                    Padding="9,5"
+                    CornerRadius="6">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE713;" FontSize="12.5" />
+                        <TextBlock Text="环境管理" FontSize="12" />
+                    </StackPanel>
+                </Button>
+
                 <Border
                     x:Name="TopPillBorder"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -589,6 +601,7 @@
                             <StackPanel Spacing="10">
                                 <TextBlock Text="常用救援快捷入口" Style="{StaticResource SectionTitleStyle}" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="环境组件管理 (下载 ADB/驱动等)" Click="OnOpenEnvManagerClick" />
                                     <Button Content="打开紫罗兰工具箱 (装 9008 驱动)" Click="OnOpenVioletClick" />
                                     <Button Content="打开固件目录" Click="OnOpenOfficialDirClick" />
                                     <Button Content="复制 088 解压密码 (FC(fv:SknR)" Click="OnCopyPasswordClick" />
