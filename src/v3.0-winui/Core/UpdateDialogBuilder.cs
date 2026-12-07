@@ -40,11 +40,18 @@ internal static class UpdateDialogBuilder
             ? (isDark ? Color.FromArgb(255, 255, 148, 77) : Color.FromArgb(255, 196, 62, 0))
             : (isDark ? Color.FromArgb(255, 96, 205, 255) : Color.FromArgb(255, 0, 103, 192));
 
-        StackPanel root = new()
+        double availableHeight = xamlRoot.Size.Height > 0
+            ? Math.Clamp(xamlRoot.Size.Height - 230, 300, 500)
+            : 430;
+
+        Grid root = new()
         {
-            Spacing = 12,
-            MinWidth = 460
+            RowSpacing = 12,
+            MinWidth = 460,
+            MaxHeight = availableHeight
         };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // 1. 顶部 Hero 卡片
         Grid heroGrid = new() { ColumnSpacing = 14 };
@@ -116,12 +123,13 @@ internal static class UpdateDialogBuilder
         Border heroCard = new()
         {
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 14, 16, 14),
+            Padding = new Thickness(16, 12, 16, 12),
             Background = new SolidColorBrush(heroTint),
             BorderBrush = new SolidColorBrush(heroBorder),
             BorderThickness = new Thickness(1),
             Child = heroGrid
         };
+        Grid.SetRow(heroCard, 0);
         root.Children.Add(heroCard);
 
         // 2. 结构化更新日志分组卡片列表
@@ -142,11 +150,12 @@ internal static class UpdateDialogBuilder
 
         ScrollViewer scrollViewer = new()
         {
-            MaxHeight = 340,
+            VerticalAlignment = VerticalAlignment.Stretch,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(0, 0, 8, 0),
             Content = sectionsPanel
         };
+        Grid.SetRow(scrollViewer, 1);
         root.Children.Add(scrollViewer);
 
         root.Loaded += (_, _) =>

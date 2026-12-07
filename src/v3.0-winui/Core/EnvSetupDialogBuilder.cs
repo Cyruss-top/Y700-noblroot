@@ -39,11 +39,20 @@ internal static class EnvSetupDialogBuilder
         Color greenColor = isDark ? Color.FromArgb(255, 108, 203, 95) : Color.FromArgb(255, 16, 124, 16);
         Color warnColor = isDark ? Color.FromArgb(255, 255, 160, 80) : Color.FromArgb(255, 196, 62, 0);
 
-        StackPanel root = new()
+        double availableHeight = xamlRoot.Size.Height > 0
+            ? Math.Clamp(xamlRoot.Size.Height - 230, 300, 500)
+            : 430;
+
+        Grid root = new()
         {
-            Spacing = 12,
-            MinWidth = 490
+            RowSpacing = 10,
+            MinWidth = 490,
+            MaxHeight = availableHeight
         };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // 1. 顶部 Hero 说明卡片
         Grid heroGrid = new() { ColumnSpacing = 14 };
@@ -87,12 +96,13 @@ internal static class EnvSetupDialogBuilder
         Border heroCard = new()
         {
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(15, 13, 15, 13),
+            Padding = new Thickness(14, 10, 14, 10),
             Background = new SolidColorBrush(heroTint),
             BorderBrush = new SolidColorBrush(heroBorder),
             BorderThickness = new Thickness(1),
             Child = heroGrid
         };
+        Grid.SetRow(heroCard, 0);
         root.Children.Add(heroCard);
 
         // 2. 下载通道切换栏（国内镜像加速 / 官方直链）
@@ -112,8 +122,8 @@ internal static class EnvSetupDialogBuilder
         {
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        cmbMirror.Items.Add("国内镜像加速（推荐，GitHub 自动走加速节点，失败自动回退直链）");
-        cmbMirror.Items.Add("官方直链（直连 github.com，适合已开启代理环境）");
+        cmbMirror.Items.Add("国内镜像加速（推荐，自动加速 GitHub）");
+        cmbMirror.Items.Add("官方直链（直连 github.com）");
         cmbMirror.SelectedIndex = settings.UseChinaMirror ? 0 : 1;
         cmbMirror.SelectionChanged += (_, _) =>
         {
@@ -126,12 +136,13 @@ internal static class EnvSetupDialogBuilder
         Border mirrorCard = new()
         {
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 10, 14, 10),
+            Padding = new Thickness(14, 9, 14, 9),
             Background = TryGetThemeBrush("CardBackgroundFillColorDefaultBrush"),
             BorderBrush = TryGetThemeBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             Child = mirrorGrid
         };
+        Grid.SetRow(mirrorCard, 1);
         root.Children.Add(mirrorCard);
 
         // 3. 组件勾选卡片列表
@@ -275,11 +286,12 @@ internal static class EnvSetupDialogBuilder
 
         ScrollViewer sv = new()
         {
-            MaxHeight = 335,
+            VerticalAlignment = VerticalAlignment.Stretch,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(0, 0, 8, 0),
             Content = listPanel
         };
+        Grid.SetRow(sv, 2);
         root.Children.Add(sv);
 
         TextBlock summaryBanner = new()
@@ -287,8 +299,10 @@ internal static class EnvSetupDialogBuilder
             Text = "提示：若部分组件已就绪，可仅勾选缺失或需要更新的项；不勾选不影响程序启动。",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 2),
             Foreground = TryGetThemeBrush("TextFillColorSecondaryBrush")
         };
+        Grid.SetRow(summaryBanner, 3);
         root.Children.Add(summaryBanner);
 
         root.Loaded += (_, _) =>
