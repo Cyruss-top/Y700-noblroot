@@ -93,7 +93,7 @@
 
             <NavigationView.MenuItems>
                 <NavigationViewItemHeader Content="刷机流程 (TB323FU)" />
-                <NavigationViewItem x:Name="NavStep1" Tag="step1" Content="1. 准备固件">
+                <NavigationViewItem x:Name="NavStep1" Tag="step1" Content="1. 准备系统包">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE896;" />
                     </NavigationViewItem.Icon>
@@ -117,7 +117,7 @@
                         </InfoBadge>
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavStep3" Tag="step3" Content="3. 刷 088 整包">
+                <NavigationViewItem x:Name="NavStep3" Tag="step3" Content="3. 刷入系统包">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE895;" />
                     </NavigationViewItem.Icon>
@@ -171,11 +171,11 @@
             <ScrollViewer Padding="28,16,28,24" VerticalScrollBarVisibility="Auto">
                 <Grid MaxWidth="860" HorizontalAlignment="Stretch">
 
-                    <!-- Page 1: 准备固件 -->
+                    <!-- Page 1: 准备系统包 -->
                     <StackPanel x:Name="PageStep1" Spacing="14" Visibility="Visible">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="准备 088 官方固件" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="支持一键唤起 NeatDM 下载 9.5 GB 官方包，并自动填入密码 FC(fv:SknR 解压；也可手动定位已有包。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="准备系统固件包（推荐 2.0.12.088 稳定版）" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="推荐一键下载较稳定的 2.0.12.088 官方包；也支持填写其他系统链接拉起 NDM 下载、或导入本地压缩包 / 已解压系统包目录。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -183,28 +183,33 @@
                             IsOpen="True"
                             IsClosable="False"
                             Severity="Informational"
-                            Title="正在扫描固件包..."
+                            Title="正在扫描系统包..."
                             Message="正在检查默认固件目录与下载目录。" />
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
-                                <Grid>
+                                <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="4">
-                                        <TextBlock Text="主操作" Style="{StaticResource SectionTitleStyle}" />
-                                        <TextBlock x:Name="S1PrimaryHint" Text="点击右侧按钮自动下载或免密解压 088 官方包" Style="{StaticResource CaptionSecondaryStyle}" />
+                                        <TextBlock Text="主操作（推荐 2.0.12.088 较稳定）" Style="{StaticResource SectionTitleStyle}" />
+                                        <TextBlock x:Name="S1PrimaryHint" Text="点击右侧按钮一键下载 2.0.12.088 推荐系统包或自动解压已识别固件" Style="{StaticResource CaptionSecondaryStyle}" />
                                     </StackPanel>
-                                    <Button
-                                        x:Name="S1BtnPrimary"
-                                        Grid.Column="1"
-                                        Style="{ThemeResource AccentButtonStyle}"
-                                        Content="用 NDM 一键下载 088 官方包"
-                                        Padding="16,9"
-                                        VerticalAlignment="Center"
-                                        Click="OnStep1PrimaryClick" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button
+                                            x:Name="S1BtnDownload088"
+                                            Content="一键下载推荐 2.0.12.088"
+                                            Padding="12,9"
+                                            Click="OnDownload088Click" />
+                                        <Button
+                                            x:Name="S1BtnPrimary"
+                                            Style="{ThemeResource AccentButtonStyle}"
+                                            Content="用 NDM 一键下载 2.0.12.088"
+                                            Padding="16,9"
+                                            Click="OnStep1PrimaryClick" />
+                                    </StackPanel>
                                 </Grid>
 
                                 <StackPanel x:Name="S1ProgressHost" Spacing="6" Visibility="Collapsed">
@@ -216,11 +221,39 @@
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock Text="目录与手动定位" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="自定义系统包下载、解压与导入" Style="{StaticResource SectionTitleStyle}" />
 
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="130" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="自定义系统链接" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBox
+                                        x:Name="S1TxtCustomUrl"
+                                        Grid.Column="1"
+                                        PlaceholderText="输入其他系统包直链 (http/https)，通过 NDM 下载" />
+                                    <Button Grid.Column="2" Content="拉起 NDM 下载" Click="OnCustomNdmDownloadClick" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="130" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="压缩包解压密码" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBox
+                                        x:Name="S1TxtArchivePwd"
+                                        Grid.Column="1"
+                                        PlaceholderText="默认 FC(fv:SknR（若自定义包无密码可留空）" />
+                                    <Button Grid.Column="2" Content="复制 088 密码" Click="OnCopyPasswordClick" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="130" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
@@ -229,21 +262,12 @@
                                     <Button Grid.Column="2" Content="更改解压目录" Click="OnChangeExtractDirClick" />
                                 </Grid>
 
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="120" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="官方包解压密码" Style="{StaticResource KeyLabelStyle}" />
-                                    <TextBlock Text="FC(fv:SknR    （区分大小写，程序已内置自动填写）" Style="{StaticResource ValueLabelStyle}" Grid.Column="1" />
-                                </Grid>
-
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                                    <Button Content="选择已有 .7z 压缩包" Click="OnBrowseArchiveClick" />
-                                    <Button Content="选择已解压官方包目录" Click="OnBrowseOfficialDirClick" />
-                                    <Button Content="复制下载地址" Click="OnCopyDownloadUrlClick" />
-                                    <Button Content="复制解压密码" Click="OnCopyPasswordClick" />
+                                    <Button Content="导入压缩包 (.7z/.zip)" Click="OnBrowseArchiveClick" />
+                                    <Button Content="导入已解压系统包目录" Click="OnBrowseOfficialDirClick" />
+                                    <Button Content="复制 088 链接" Click="OnCopyDownloadUrlClick" />
                                     <Button Content="打开固件目录" Click="OnOpenOfficialDirClick" />
+                                    <Button Content="恢复默认扫描" Click="OnResetCustomPackageClick" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -297,15 +321,15 @@
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Content="手动刷新设备" Click="OnManualRefreshClick" />
                             <Button x:Name="S2BtnEnter9008" Content="一键进入 9008" Click="OnEnter9008Click" />
-                            <Button Style="{ThemeResource AccentButtonStyle}" Content="下一步：刷 088 整包" Click="OnGoStep3Click" />
+                            <Button Style="{ThemeResource AccentButtonStyle}" Content="下一步：刷入系统包" Click="OnGoStep3Click" />
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Page 3: 刷 088 整包 -->
+                    <!-- Page 3: 刷入系统包 -->
                     <StackPanel x:Name="PageStep3" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="刷入 088 官方整包 (EDL 9008)" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="已开启 USB 调试时支持自动进入或在电脑点击【一键进入 9008】；若未开调试或自动失败，也可关机按住【音量+】插长边 USB 口进入。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="刷入系统固件包 (EDL 9008)" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="支持推荐 2.0.12.088 稳定版或自定义系统包；已开启 USB 调试时支持自动进入或在电脑点击【一键进入 9008】（备用：关机按住音量+插线）。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -325,7 +349,17 @@
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock Text="9008 端口与刷写操作" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="9008 端口、目标系统包与刷写操作" Style="{StaticResource SectionTitleStyle}" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="当前系统包" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock x:Name="S3ValPackage" Grid.Column="1" Text="尚未准备系统包" Style="{StaticResource ValueLabelStyle}" />
+                                    <Button Grid.Column="2" Content="更换/导入系统包" Click="OnGoStep1Click" />
+                                </Grid>
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -345,7 +379,7 @@
                                     <Button
                                         x:Name="S3BtnFlash"
                                         Style="{ThemeResource AccentButtonStyle}"
-                                        Content="开始刷写 088 官方整包"
+                                        Content="开始刷入系统包"
                                         Padding="18,9"
                                         Click="OnFlash088Click" />
                                     <Button Content="下一步：刷入 Root" Click="OnGoStep4Click" />
@@ -358,9 +392,9 @@
                             </StackPanel>
                         </Border>
 
-                        <Expander Header="刷完 088 首启必看：fs_mgr_mount_all 与进入桌面步骤" HorizontalAlignment="Stretch" IsExpanded="True">
+                        <Expander Header="刷完系统包首启必看：fs_mgr_mount_all 与进入桌面步骤" HorizontalAlignment="Stretch" IsExpanded="True">
                             <TextBlock TextWrapping="Wrap" LineHeight="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                                1) 若首启停在 Recovery 并报错 Reason: fs_mgr_mount_all：用音量键选 Factory data reset，电源键确认格式化一次即可正常开机（属加密密钥不匹配，无需重刷）。&#x0a;2) 若进入普通 Recovery 菜单：选 Reboot system now 重启。&#x0a;3) 进引导页时千万别连 WiFi、别登账号（防自动 OTA 更新），确认系统版本为 2.0.12.088 后再关机进 9008 刷 Root。
+                                1) 若首启停在 Recovery 并报错 Reason: fs_mgr_mount_all：用音量键选 Factory data reset，电源键确认格式化一次即可正常开机（属加密密钥不匹配，无需重刷）。&#x0a;2) 若进入普通 Recovery 菜单：选 Reboot system now 重启。&#x0a;3) 进引导页时千万别连 WiFi、别登账号（防自动 OTA 更新），确认系统稳定（推荐 2.0.12.088）并打开 USB 调试后，即可进入第 4 步刷 Root 与安装 KSU 管理器。
                             </TextBlock>
                         </Expander>
                     </StackPanel>
@@ -368,8 +402,8 @@
                     <!-- Page 4: 刷入 Root -->
                     <StackPanel x:Name="PageStep4" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="刷入 KernelSU Root + 开机免小字 EFI" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="仅写入 LUN 4 的 init_boot_a 与 efisp（约 1 分钟）；确认已在 088 系统开机（_a 槽）后，可开启 USB 调试由电脑自动或点击【一键进入 9008】（备用：关机按音量+插线）。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="刷入 KernelSU Root + 选择安装 KSU 管理器" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="仅写入 LUN 4 的 init_boot_a 与 efisp（约 1 分钟）；支持自定义 KSU 版本镜像（.img）及选择自定义管理器 APK，未自定义时默认安装 GitHub 官方最新版 KernelSU。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -378,13 +412,14 @@
                             IsClosable="False"
                             Severity="Warning"
                             Title="暂未检测到 9008 设备"
-                            Message="确认 088 已开机正常后，开启 USB 调试可点【一键进入 9008】或直接点开始刷写自动进入（备用：关机按住音量+插线）。" />
+                            Message="确认系统已开机正常后，开启 USB 调试可点【一键进入 9008】或直接点开始刷写自动进入（备用：关机按住音量+插线）。" />
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="本地载荷校验" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="本地载荷与自定义 KSU 版本 (init_boot_a)" Style="{StaticResource SectionTitleStyle}" />
                                 <Grid RowSpacing="8" ColumnSpacing="16">
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
@@ -392,11 +427,18 @@
                                         <ColumnDefinition Width="150" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="02_root_files 状态" Style="{StaticResource KeyLabelStyle}" />
-                                    <TextBlock x:Name="S4ValRootFiles" Grid.Row="0" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="EDL 烧录工具链" Style="{StaticResource KeyLabelStyle}" />
-                                    <TextBlock x:Name="S4ValEdlTools" Grid.Row="1" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="KSU Root 镜像" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock x:Name="S4ValKsuImg" Grid.Row="0" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="免黄字 EFI 与 XML" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock x:Name="S4ValRootFiles" Grid.Row="1" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="EDL 烧录工具链" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock x:Name="S4ValEdlTools" Grid.Row="2" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
                                 </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                    <Button Content="选择自定义 KSU 镜像 (.img)" Click="OnBrowseKsuImgClick" />
+                                    <Button Content="恢复默认内置镜像" Click="OnResetKsuImgClick" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -432,13 +474,44 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="选择 KSU 管理器 APK 并安装到平板" Style="{StaticResource SectionTitleStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="当前 APK 来源" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock x:Name="S4ValKsuApk" Grid.Column="1" Text="默认：官方 GitHub 最新版 (tiann/KernelSU，兜底 v3.3.1)" Style="{StaticResource ValueLabelStyle}" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button
+                                        x:Name="S4BtnInstallKsu"
+                                        Style="{ThemeResource AccentButtonStyle}"
+                                        Content="安装 KSU 管理器到平板"
+                                        Padding="16,9"
+                                        Click="OnInstallKsuClick" />
+                                    <Button Content="选择自定义 APK" Click="OnBrowseKsuApkClick" />
+                                    <Button Content="恢复默认 (GitHub 最新版)" Click="OnResetKsuApkClick" />
+                                </StackPanel>
+
+                                <ProgressBar x:Name="S4ApkProgressBar" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" />
+                                <TextBlock
+                                    x:Name="S4ApkStatusText"
+                                    Text="刷完 Root 并开机打开 USB 调试后点击安装；未选择自定义 APK 时自动下载 GitHub 最新版（离线自动兜底 v3.3.1）。"
+                                    Style="{StaticResource CaptionSecondaryStyle}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Page 5: 验证与收尾 -->
                     <StackPanel x:Name="PageStep5" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
                             <TextBlock Text="验证结果与安装 KSU 管理器" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="开机确认屏幕底部无黄色小字后，开启 USB 调试并连接电脑，点击验证状态并一键安装 KSU管理器.apk。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="开机确认屏幕底部无黄色小字后，开启 USB 调试并连接电脑，点击验证状态；若尚未安装 KSU 管理器，可在此直接安装（未自定义默认安装 GitHub 最新版，兜底 v3.3.1）。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -490,7 +563,7 @@
                                         Click="OnVerifyClick" />
                                     <Button
                                         x:Name="S5BtnInstallKsu"
-                                        Content="一键安装 KSU管理器.apk"
+                                        Content="一键安装 KSU 管理器"
                                         Padding="16,9"
                                         Click="OnInstallKsuClick" />
                                 </StackPanel>

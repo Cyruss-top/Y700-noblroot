@@ -12,11 +12,11 @@
 
 - **原生 Win11 Fluent UI**：基于 Windows App SDK (WinUI 3) 与 Mica 材质打造，支持深色 / 浅色一键切换、高 DPI 自适应缩放、底部可折叠实时日志抽屉与安全操作拦截。
 - **五步向导式全流程**：
-  1. **准备固件**：支持一键唤起 NeatDM 断点续传下载 088 官方包（9.58 GB），支持自定义解压目录并自动填入官方密码 `FC(fv:SknR` 调用 `7zr` 解压校验。
+  1. **准备系统包**：推荐一键唤起 NeatDM 断点续传下载较稳定的 `2.0.12.088` 官方包（9.58 GB），支持自定义解压目录并自动填入官方密码 `FC(fv:SknR` 调用 `7zr` 解压校验；同时支持填入其他系统直链拉起 NDM 下载、或导入本地 `.7z` / `.zip` 压缩包与已解压系统包目录。
   2. **检查机型**：通过 ADB 自动读取 `ro.product.model`、系统版本、BL 状态与活动槽位（`_a` / `_b`），拦截非 `TB323FU` 机型防止刷砖。
-  3. **刷 088 整包**：支持 ADB 自动重启进入 9008 或电脑端【一键进入 9008】按钮手动触发，自动扫描 Qualcomm HS-USB QDLoader 9008 端口并流式调用 `QSaharaServer` + `fh_loader` 刷入官方整包切回 `_a` 槽。
-  4. **刷入 Root + 开机免小字**：同样支持电脑端自动 / 一键进入 9008，基于 `02_root_files/rawprogram4.xml` 精确写入 `init_boot_a`（KernelSU LKM 补丁）与 `efisp`（抑制未解 BL 开机小字）。
-  5. **验证与收尾**：一键校验系统版本、内核、`/proc/modules` 中 `kernelsu` 加载状态及 `su` 权限，并支持一键安装 `KSU管理器.apk`。
+  3. **刷入系统包**：支持推荐 `2.0.12.088` 或自定义系统包；支持 ADB 自动重启进入 9008 或电脑端【一键进入 9008】按钮手动触发，自动扫描 Qualcomm HS-USB QDLoader 9008 端口并流式调用 `QSaharaServer` + `fh_loader` 刷入全部分区并切回 `_a` 槽。
+  4. **刷入 Root + 自定义 KSU 版本与管理器安装**：同样支持电脑端自动 / 一键进入 9008，支持选择自定义 KSU Root 镜像（`.img`，<= 8 MB）或使用默认内置镜像写入 `init_boot_a` 与 `efisp`；支持在第 4 步直接选择自定义 KSU 管理器 APK 安装到平板（未自定义时默认自动获取 GitHub 官方最新版 `tiann/KernelSU`，离线兜底 `v3.3.1`）。
+  5. **验证与收尾**：一键校验系统版本、内核、`/proc/modules` 中 `kernelsu` 加载状态及 `su` 权限，并支持补装 KSU 管理器 APK。
 - **自动检查更新与强制更新**：启动时自动检测 GitHub Releases 最新版本（亦可在「关于工具」中手动检查），支持 `[强制更新]` / `[FORCE_UPDATE]` 或 `min_version: X.Y.Z` 强制升级提示与一键下载安装。
 - **单安装包分发**：通过 Inno Setup 6 打包为自包含标准 Windows 安装程序（`Y700五代免解BL刷机工具_V1.0.1_Setup.exe`），目标电脑无需预装 `.NET 8` 或 `Windows App SDK` 运行库。
 

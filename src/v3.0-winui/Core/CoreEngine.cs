@@ -1,8 +1,13 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Management;
+using System.Net;
+using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Y700FlashTool;
 
@@ -19,6 +24,28 @@ internal static class CoreEngine
             candidates.Add(clean);
             candidates.Add(Path.Combine(clean, "TB323_ZUXOS_2.0.12.088_Tool"));
             candidates.Add(Path.Combine(clean, "TB323_ZUXOS_2.0.12.088_Tool", "TB323_ZUXOS_2.0.12.088_Tool"));
+            if (Directory.Exists(clean))
+            {
+                try
+                {
+                    foreach (string path in Directory.GetFiles(clean, "QSaharaServer.exe", SearchOption.AllDirectories))
+                    {
+                        string? toolDir = Path.GetDirectoryName(path);
+                        if (!string.IsNullOrEmpty(toolDir))
+                        {
+                            candidates.Add(toolDir);
+                            DirectoryInfo? parent = Directory.GetParent(toolDir);
+                            if (parent != null)
+                            {
+                                candidates.Add(parent.FullName);
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
         }
 
         AddCandidatesFromRoot(customDir);
@@ -69,10 +96,13 @@ internal static class CoreEngine
             {
                 candidates.Add(Path.Combine(kitParent.FullName, "TB323_ZUXOS_2.0.12.088_Tool"));
                 candidates.Add(Path.Combine(kitParent.FullName, "TB323_ZUXOS_2.0.12.088_Tool", "TB323_ZUXOS_2.0.12.088_Tool"));
-                foreach (string dir in Directory.GetDirectories(kitParent.FullName, "*088*"))
+                foreach (string pattern in new[] { "*088*", "*TB323*", "*ZUXOS*" })
                 {
-                    candidates.Add(dir);
-                    candidates.Add(Path.Combine(dir, "TB323_ZUXOS_2.0.12.088_Tool"));
+                    foreach (string dir in Directory.GetDirectories(kitParent.FullName, pattern))
+                    {
+                        candidates.Add(dir);
+                        candidates.Add(Path.Combine(dir, "TB323_ZUXOS_2.0.12.088_Tool"));
+                    }
                 }
             }
         }
@@ -112,17 +142,90 @@ internal static class CoreEngine
         OfficialPackageInfo info = new()
         {
             RootPath = dir,
+            PackageName = new DirectoryInfo(dir).Name,
             IsValid = false
         };
 
         if (!Directory.Exists(dir)) return info;
 
         string imageDir = Path.Combine(dir, "image");
-        string saharaPath = Path.Combine(dir, "tool", "QSaharaServer.exe");
-        string fhLoaderPath = Path.Combine(dir, "tool", "fh_loader.exe");
+        if (!Directory.Exists(imageDir) && File.Exists(Path.Combine(dir, "multi_image_qti.mbn")))
+        {
+            imageDir = dir;
+        }
+        if (!Directory.Exists(imageDir)) return info;
 
-        if (!File.Exists(Path.Combine(imageDir, "multi_image_qti.mbn"))) return info;
+        string saharaPath = File.Exists(Path.Combine(dir, "tool", "QSaharaServer.exe"))
+            ? Path.Combine(dir, "tool", "QSaharaServer.exe")
+            : Path.Combine(dir, "QSaharaServer.exe");
+        string fhLoaderPath = File.Exists(Path.Combine(dir, "tool", "fh_loader.exe"))
+            ? Path.Combine(dir, "tool", "fh_loader.exe")
+            : Path.Combine(dir, "fh_loader.exe");
+
+        bool hasBootFirehose = File.Exists(Path.Combine(imageDir, "multi_image_qti.mbn"))
+            && File.Exists(Path.Combine(imageDir, "prog_firehose_ddr.elf"));
+        if (!hasBootFirehose) return info;
         if (!File.Exists(saharaPath) || !File.Exists(fhLoaderPath)) return info;
+
+        List<string> rawPrograms = new();
+        foreach (string lun0 in new[] { "rawprogram_save_persist_unsparse0.xml", "rawprogram_unsparse0.xml", "rawprogram0.xml" })
+        {
+            if (File.Exists(Path.Combine(imageDir, lun0)))
+            {
+                rawPrograms.Add(lun0);
+                break;
+            }
+        }
+        for (int i = 1; i <= 5; i++)
+        {
+            string normal = $"rawprogram{i}.xml";
+            string unsparse = $"rawprogram_unsparse{i}.xml";
+            if (File.Exists(Path.Combine(imageDir, normal)))
+            {
+                rawPrograms.Add(normal);
+            }
+            else if (File.Exists(Path.Combine(imageDir, unsparse)))
+            {
+                rawPrograms.Add(unsparse);
+            }
+        }
+        if (rawPrograms.Count == 0)
+        {
+            try
+            {
+                foreach (string xml in Directory.GetFiles(imageDir, "rawprogram*.xml").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    rawPrograms.Add(Path.GetFileName(xml));
+                }
+            }
+            catch
+            {
+            }
+        }
+        if (rawPrograms.Count == 0) return info;
+
+        List<string> patches = new();
+        for (int i = 0; i <= 5; i++)
+        {
+            string pName = $"patch{i}.xml";
+            if (File.Exists(Path.Combine(imageDir, pName)))
+            {
+                patches.Add(pName);
+            }
+        }
+        if (patches.Count == 0)
+        {
+            try
+            {
+                foreach (string xml in Directory.GetFiles(imageDir, "patch*.xml").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    patches.Add(Path.GetFileName(xml));
+                }
+            }
+            catch
+            {
+            }
+        }
 
         int imageFileCount = 0;
         try
@@ -137,27 +240,68 @@ internal static class CoreEngine
         info.SaharaPath = saharaPath;
         info.FhLoaderPath = fhLoaderPath;
         info.ImageFileCount = imageFileCount;
+        info.RawProgramXmls = rawPrograms;
+        info.PatchXmls = patches;
+        info.IsRecommended088 = dir.IndexOf("2.0.12.088", StringComparison.OrdinalIgnoreCase) >= 0
+            || dir.IndexOf("088", StringComparison.OrdinalIgnoreCase) >= 0;
         info.IsValid = true;
         return info;
     }
 
     public static ArchiveInfo? FindArchive7z(string? customFile)
     {
-        List<string> candidates = new();
         if (!string.IsNullOrWhiteSpace(customFile))
         {
-            candidates.Add(customFile.Trim().Trim('"'));
+            string trimmed = customFile.Trim().Trim('"');
+            try
+            {
+                string fullCustom = Path.GetFullPath(trimmed);
+                if (File.Exists(fullCustom))
+                {
+                    FileInfo fi = new(fullCustom);
+                    bool locked = IsFileLocked(fullCustom);
+                    bool is088 = string.Equals(fi.Name, Config.ArchiveName, StringComparison.OrdinalIgnoreCase);
+                    return new ArchiveInfo
+                    {
+                        FilePath = fullCustom,
+                        FileName = fi.Name,
+                        SizeBytes = fi.Length,
+                        IsRecommended088 = is088,
+                        IsComplete = !locked && (is088 ? fi.Length == Config.ExpectedArchiveSize : fi.Length > 1024),
+                        IsLocked = locked
+                    };
+                }
+            }
+            catch
+            {
+            }
         }
 
-        candidates.Add(Path.Combine(Config.OfficialDir, Config.ArchiveName));
+        List<string> candidates = new();
+        void AddSearchDir(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+            candidates.Add(Path.Combine(dir, Config.ArchiveName));
+            try
+            {
+                foreach (string pat in new[] { "TB323*.7z", "*ZUXOS*.7z", "TB323*.zip", "*ZUXOS*.zip" })
+                {
+                    foreach (string f in Directory.GetFiles(dir, pat))
+                    {
+                        candidates.Add(f);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
 
+        AddSearchDir(Config.OfficialDir);
         try
         {
             DirectoryInfo? kitParent = Directory.GetParent(Config.KitDir);
-            if (kitParent != null)
-            {
-                candidates.Add(Path.Combine(kitParent.FullName, Config.ArchiveName));
-            }
+            if (kitParent != null) AddSearchDir(kitParent.FullName);
         }
         catch
         {
@@ -166,14 +310,14 @@ internal static class CoreEngine
         string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrEmpty(userProfile))
         {
-            candidates.Add(Path.Combine(userProfile, "Downloads", Config.ArchiveName));
-            candidates.Add(Path.Combine(userProfile, "Downloads", "Compressed", Config.ArchiveName));
+            AddSearchDir(Path.Combine(userProfile, "Downloads"));
+            AddSearchDir(Path.Combine(userProfile, "Downloads", "Compressed"));
         }
 
         string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (!string.IsNullOrEmpty(desktopDir))
         {
-            candidates.Add(Path.Combine(desktopDir, Config.ArchiveName));
+            AddSearchDir(desktopDir);
         }
 
         ArchiveInfo? bestPartial = null;
@@ -196,11 +340,14 @@ internal static class CoreEngine
             {
                 FileInfo fi = new(fullPath);
                 bool locked = IsFileLocked(fullPath);
+                bool is088 = string.Equals(fi.Name, Config.ArchiveName, StringComparison.OrdinalIgnoreCase);
                 ArchiveInfo candidate = new()
                 {
                     FilePath = fullPath,
+                    FileName = fi.Name,
                     SizeBytes = fi.Length,
-                    IsComplete = fi.Length == Config.ExpectedArchiveSize && !locked,
+                    IsRecommended088 = is088,
+                    IsComplete = !locked && (is088 ? fi.Length == Config.ExpectedArchiveSize : fi.Length > 1024),
                     IsLocked = locked
                 };
 
@@ -233,6 +380,9 @@ internal static class CoreEngine
     }
 
     public static bool LaunchNdmDownload(Action<string>? log)
+        => LaunchNdmDownload(null, log);
+
+    public static bool LaunchNdmDownload(string? customUrl, Action<string>? log)
     {
         if (!File.Exists(Config.NdmPath))
         {
@@ -240,15 +390,19 @@ internal static class CoreEngine
             return false;
         }
 
+        string targetUrl = string.IsNullOrWhiteSpace(customUrl)
+            ? Config.DownloadUrlEncoded
+            : customUrl.Trim();
+
         try
         {
-            ProcessStartInfo psi = new(Config.NdmPath, Config.DownloadUrlEncoded)
+            ProcessStartInfo psi = new(Config.NdmPath, targetUrl)
             {
                 UseShellExecute = true,
                 WorkingDirectory = Path.GetDirectoryName(Config.NdmPath) ?? Config.ToolsDir
             };
             Process.Start(psi);
-            log?.Invoke("[NDM] 已启动 NeatDM 并传入官方 088 下载地址。");
+            log?.Invoke($"[NDM] 已启动 NeatDM 并传入下载链接：{targetUrl}");
             return true;
         }
         catch (Exception ex)
@@ -261,15 +415,12 @@ internal static class CoreEngine
     public static bool ExtractArchiveSync(
         string archivePath,
         string? targetRootDir,
+        string? password,
         Action<int>? onProgress,
-        Action<string>? log)
+        Action<string>? log,
+        out string? extractedPackageRoot)
     {
-        if (!File.Exists(Config.SevenZrPath))
-        {
-            log?.Invoke("[错误] 找不到解压引擎：" + Config.SevenZrPath);
-            return false;
-        }
-
+        extractedPackageRoot = null;
         if (!File.Exists(archivePath))
         {
             log?.Invoke("[错误] 压缩包不存在：" + archivePath);
@@ -277,29 +428,83 @@ internal static class CoreEngine
         }
 
         string baseRoot = string.IsNullOrWhiteSpace(targetRootDir) ? Config.OfficialDir : targetRootDir.Trim();
-        string extractDir = Path.Combine(baseRoot, "TB323_ZUXOS_2.0.12.088_Tool");
+        string folderStem = Path.GetFileNameWithoutExtension(archivePath);
+        if (string.IsNullOrWhiteSpace(folderStem)) folderStem = "SystemPackage";
+        string extractDir = Path.Combine(baseRoot, folderStem);
         Directory.CreateDirectory(extractDir);
-
-        string args = $"x -y -p\"{Config.ArchivePassword}\" -bsp1 -o\"{extractDir}\" \"{archivePath}\"";
         log?.Invoke("[解压] 开始自动解压到：" + extractDir);
 
-        int rc = RunStreamingProcess(Config.SevenZrPath, args, Config.ToolsDir, line =>
+        if (archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            Match m = Regex.Match(line, @"\b(\d{1,3})%");
-            if (m.Success && int.TryParse(m.Groups[1].Value, out int pct) && pct >= 0 && pct <= 100)
+            try
             {
-                onProgress?.Invoke(pct);
+                using ZipArchive zip = ZipFile.OpenRead(archivePath);
+                int total = Math.Max(1, zip.Entries.Count);
+                int done = 0;
+                int lastPct = -1;
+                string fullExtractDir = Path.GetFullPath(extractDir) + Path.DirectorySeparatorChar;
+                foreach (ZipArchiveEntry entry in zip.Entries)
+                {
+                    string destPath = Path.GetFullPath(Path.Combine(extractDir, entry.FullName));
+                    if (!destPath.StartsWith(fullExtractDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (string.IsNullOrEmpty(entry.Name))
+                    {
+                        Directory.CreateDirectory(destPath);
+                    }
+                    else
+                    {
+                        string? parent = Path.GetDirectoryName(destPath);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        entry.ExtractToFile(destPath, overwrite: true);
+                    }
+                    done++;
+                    int pct = Math.Clamp(done * 100 / total, 0, 100);
+                    if (pct != lastPct)
+                    {
+                        lastPct = pct;
+                        onProgress?.Invoke(pct);
+                    }
+                }
             }
-            else if (!string.IsNullOrWhiteSpace(line))
+            catch (Exception ex)
             {
-                log?.Invoke("[7zr] " + line);
+                log?.Invoke("[错误] ZIP 解压失败：" + ex.Message);
+                return false;
             }
-        });
+        }
+        else
+        {
+            if (!File.Exists(Config.SevenZrPath))
+            {
+                log?.Invoke("[错误] 找不到解压引擎：" + Config.SevenZrPath);
+                return false;
+            }
 
-        if (rc != 0)
-        {
-            log?.Invoke("[错误] 7zr 解压返回错误码：" + rc);
-            return false;
+            string effectivePwd = password ?? string.Empty;
+            string pwdArg = string.IsNullOrEmpty(effectivePwd) ? string.Empty : $"-p\"{effectivePwd}\" ";
+            string args = $"x -y {pwdArg}-bsp1 -o\"{extractDir}\" \"{archivePath}\"";
+
+            int rc = RunStreamingProcess(Config.SevenZrPath, args, Config.ToolsDir, line =>
+            {
+                Match m = Regex.Match(line, @"\b(\d{1,3})%");
+                if (m.Success && int.TryParse(m.Groups[1].Value, out int pct) && pct >= 0 && pct <= 100)
+                {
+                    onProgress?.Invoke(pct);
+                }
+                else if (!string.IsNullOrWhiteSpace(line))
+                {
+                    log?.Invoke("[7zr] " + line);
+                }
+            });
+
+            if (rc != 0)
+            {
+                log?.Invoke("[错误] 7zr 解压返回错误码：" + rc);
+                return false;
+            }
         }
 
         onProgress?.Invoke(100);
@@ -310,7 +515,8 @@ internal static class CoreEngine
             return false;
         }
 
-        log?.Invoke("[解压完成] 已验证官方包完整，image 文件数：" + pkg.ImageFileCount);
+        extractedPackageRoot = pkg.RootPath;
+        log?.Invoke($"[解压完成] 已验证系统包完整（{pkg.PackageName}），image 文件数：{pkg.ImageFileCount}");
         return true;
     }
 
@@ -389,22 +595,237 @@ internal static class CoreEngine
     }
 
     public static bool InstallKsuApk(Action<string>? log)
+        => ResolveAndInstallKsuApk(null, null, null, log).Success;
+
+    public static KsuApkInstallResult ResolveAndInstallKsuApk(
+        string? customApkPath,
+        Action<string>? onStatus,
+        Action<int>? onDownloadProgress,
+        Action<string>? log)
     {
-        if (!File.Exists(Config.AdbPath) || !File.Exists(Config.KsuApkPath))
+        if (!File.Exists(Config.AdbPath))
         {
-            log?.Invoke("[错误] 缺少 adb.exe 或 KSU管理器.apk");
-            return false;
+            return new KsuApkInstallResult
+            {
+                Success = false,
+                Message = "找不到 adb.exe：" + Config.AdbPath
+            };
         }
 
-        log?.Invoke("[安装] 正在通过 ADB 安装 KSU管理器.apk ...");
-        int rc = RunStreamingProcess(Config.AdbPath, $"install -r \"{Config.KsuApkPath}\"", Config.KitDir, line =>
+        AdbDeviceInfo adb = QueryAdbDevice(includeRootChecks: false);
+        if (adb.State != AdbConnState.Ready)
+        {
+            string msg = adb.State switch
+            {
+                AdbConnState.Unauthorized => "检测到未授权 ADB 设备，请在平板弹窗点击【允许 USB 调试】后重试。",
+                AdbConnState.Offline => "ADB 状态为 offline，请重新插拔数据线后重试。",
+                AdbConnState.Multiple => "检测到多台 ADB 设备，请断开多余设备后重试。",
+                _ => "未检测到已授权的 ADB 设备，请开机进桌面并开启 USB 调试后重试。"
+            };
+            return new KsuApkInstallResult { Success = false, Message = msg };
+        }
+
+        string? resolvedApk = null;
+        string sourceLabel = string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(customApkPath))
+        {
+            if (!File.Exists(customApkPath))
+            {
+                return new KsuApkInstallResult
+                {
+                    Success = false,
+                    Message = $"自定义 KSU 管理器 APK 不存在：{customApkPath}"
+                };
+            }
+            resolvedApk = customApkPath;
+            sourceLabel = $"自定义 APK ({Path.GetFileName(customApkPath)})";
+            log?.Invoke($"[KSU APK] 使用自定义文件：{customApkPath}");
+        }
+        else
+        {
+            onStatus?.Invoke("正在检查 GitHub 官方 KernelSU 最新版...");
+            (string tag, string apkName, string downloadUrl) = ResolveLatestKernelSuApkMetadata(log);
+            Directory.CreateDirectory(Config.CacheDir);
+            string cachedPath = Path.Combine(Config.CacheDir, apkName);
+
+            if (File.Exists(cachedPath) && new FileInfo(cachedPath).Length > 100_000)
+            {
+                resolvedApk = cachedPath;
+                sourceLabel = $"官方 GitHub {tag}（本地缓存）";
+                log?.Invoke($"[KSU APK] 命中本地缓存：{cachedPath}");
+            }
+            else
+            {
+                onStatus?.Invoke($"正在下载官方 KernelSU {tag} ({apkName})...");
+                log?.Invoke($"[KSU APK] 开始下载：{downloadUrl}");
+                if (DownloadFileWithProgress(downloadUrl, cachedPath, onDownloadProgress, log))
+                {
+                    resolvedApk = cachedPath;
+                    sourceLabel = $"官方 GitHub {tag}";
+                }
+                else if (File.Exists(Config.KsuBackupApkPath))
+                {
+                    resolvedApk = Config.KsuBackupApkPath;
+                    sourceLabel = "离线兜底内置 v3.3.1 (KSU管理器_备用.apk)";
+                    log?.Invoke($"[KSU APK] 在线下载失败，回退至本地内置：{resolvedApk}");
+                }
+                else if (File.Exists(Config.KsuApkPath))
+                {
+                    resolvedApk = Config.KsuApkPath;
+                    sourceLabel = "离线兜底内置 (KSU管理器.apk)";
+                    log?.Invoke($"[KSU APK] 在线下载失败，回退至本地内置：{resolvedApk}");
+                }
+                else
+                {
+                    return new KsuApkInstallResult
+                    {
+                        Success = false,
+                        Message = $"无法从 GitHub 下载 KernelSU ({tag})，且本地未找到兜底 APK，请检查网络或手动选择自定义 APK。"
+                    };
+                }
+            }
+        }
+
+        onStatus?.Invoke($"正在通过 ADB 安装 {Path.GetFileName(resolvedApk)} ...");
+        log?.Invoke($"[安装] 正在通过 ADB 安装 ({sourceLabel})：{resolvedApk}");
+        int rc = RunStreamingProcess(Config.AdbPath, $"install -r \"{resolvedApk}\"", Config.KitDir, line =>
         {
             if (!string.IsNullOrWhiteSpace(line))
             {
                 log?.Invoke("[adb] " + line);
             }
         });
-        return rc == 0;
+
+        return new KsuApkInstallResult
+        {
+            Success = rc == 0,
+            SourceLabel = sourceLabel,
+            ResolvedPath = resolvedApk,
+            Message = rc == 0
+                ? $"安装成功！来源：{sourceLabel}"
+                : $"adb install 返回错误码 {rc}，请展开底部详细日志排查。"
+        };
+    }
+
+    private static (string tag, string apkName, string downloadUrl) ResolveLatestKernelSuApkMetadata(Action<string>? log)
+    {
+        try
+        {
+            using HttpClientHandler noRedirectHandler = new() { AllowAutoRedirect = false };
+            using HttpClient noRedirect = new(noRedirectHandler) { Timeout = TimeSpan.FromSeconds(6) };
+            noRedirect.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
+
+            using HttpRequestMessage req = new(HttpMethod.Get, Config.KernelSuReleasesLatestPage);
+            using HttpResponseMessage resp = noRedirect.Send(req, HttpCompletionOption.ResponseHeadersRead);
+            string? tag = null;
+            if ((int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location != null)
+            {
+                string loc = resp.Headers.Location.IsAbsoluteUri
+                    ? resp.Headers.Location.ToString()
+                    : new Uri(new Uri("https://github.com"), resp.Headers.Location).ToString();
+                int idx = loc.LastIndexOf("/releases/tag/", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    tag = Uri.UnescapeDataString(loc[(idx + "/releases/tag/".Length)..].TrimEnd('/'));
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(tag))
+            {
+                using HttpClient web = new() { Timeout = TimeSpan.FromSeconds(8) };
+                web.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
+                string expandedUrl = $"https://github.com/tiann/KernelSU/releases/expanded_assets/{Uri.EscapeDataString(tag)}";
+                string html = web.GetStringAsync(expandedUrl).GetAwaiter().GetResult();
+                Match m = Regex.Match(html, @"href=""([^""]*/releases/download/[^""]+\.apk)""", RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    string href = WebUtility.HtmlDecode(m.Groups[1].Value);
+                    string fullUrl = href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                        ? href
+                        : "https://github.com" + href;
+                    string apkName = Path.GetFileName(new Uri(fullUrl).AbsolutePath);
+                    log?.Invoke($"[KSU APK] 解析到官方最新版：{tag} -> {apkName}");
+                    return (tag, apkName, fullUrl);
+                }
+            }
+
+            using HttpClient api = new() { Timeout = TimeSpan.FromSeconds(8) };
+            api.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
+            api.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            string json = api.GetStringAsync(Config.KernelSuReleasesLatestApi).GetAwaiter().GetResult();
+            using JsonDocument doc = JsonDocument.Parse(json);
+            string apiTag = doc.RootElement.TryGetProperty("tag_name", out JsonElement tagEl)
+                ? (tagEl.GetString() ?? Config.KernelSuFallbackTag)
+                : Config.KernelSuFallbackTag;
+            if (doc.RootElement.TryGetProperty("assets", out JsonElement assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement asset in assetsEl.EnumerateArray())
+                {
+                    string name = asset.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
+                    string url = asset.TryGetProperty("browser_download_url", out JsonElement uEl) ? (uEl.GetString() ?? string.Empty) : string.Empty;
+                    if (name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(url))
+                    {
+                        log?.Invoke($"[KSU APK] 通过 API 解析到官方最新版：{apiTag} -> {name}");
+                        return (apiTag, name, url);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[KSU APK] 查询官方最新版失败（将回退 v3.3.1）：{ex.Message}");
+        }
+
+        return (Config.KernelSuFallbackTag, Config.KernelSuFallbackApkName, Config.KernelSuFallbackApkUrl);
+    }
+
+    private static bool DownloadFileWithProgress(string url, string destPath, Action<int>? onProgress, Action<string>? log)
+    {
+        string partPath = destPath + ".part";
+        try
+        {
+            using HttpClient client = new() { Timeout = TimeSpan.FromMinutes(3) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd($"Y700FlashTool/{Config.Version}");
+            using HttpResponseMessage resp = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+            resp.EnsureSuccessStatusCode();
+
+            long? total = resp.Content.Headers.ContentLength;
+            using Stream input = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+            using (FileStream output = new(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                byte[] buf = new byte[65536];
+                long readSum = 0;
+                int lastPct = -1;
+                while (true)
+                {
+                    int n = input.Read(buf, 0, buf.Length);
+                    if (n <= 0) break;
+                    output.Write(buf, 0, n);
+                    readSum += n;
+                    if (total.HasValue && total.Value > 0)
+                    {
+                        int pct = (int)Math.Clamp(readSum * 100L / total.Value, 0, 100);
+                        if (pct != lastPct)
+                        {
+                            lastPct = pct;
+                            onProgress?.Invoke(pct);
+                        }
+                    }
+                }
+            }
+
+            if (File.Exists(destPath)) File.Delete(destPath);
+            File.Move(partPath, destPath);
+            onProgress?.Invoke(100);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[KSU APK] 下载失败：{ex.Message}");
+            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            return false;
+        }
     }
 
     private static string RunSimpleAdb(string args, int timeoutMs)
@@ -571,10 +992,13 @@ internal static class CoreEngine
     }
 
     public static bool Flash088Full(OfficialPackageInfo? pkg, string comPort, Action<int>? onProgress, Action<string>? log)
+        => FlashSystemPackage(pkg, comPort, onProgress, log);
+
+    public static bool FlashSystemPackage(OfficialPackageInfo? pkg, string comPort, Action<int>? onProgress, Action<string>? log)
     {
         if (pkg == null || !pkg.IsValid)
         {
-            log?.Invoke("[错误] 官方 088 包无效或不完整。");
+            log?.Invoke("[错误] 系统固件包无效或不完整。");
             return false;
         }
 
@@ -584,9 +1008,11 @@ internal static class CoreEngine
         }
 
         onProgress?.Invoke(5);
-        log?.Invoke("[2/2] fh_loader 正在写入全部分区 + patch + 设置活动分区（约 5-8 分钟）...");
+        log?.Invoke($"[2/2] fh_loader 正在写入系统包「{pkg.PackageName}」（约 5-8 分钟）...");
 
-        string args = $"--port=\\\\.\\{comPort} --search_path=\"{pkg.ImageDir}\" --sendxml=rawprogram_save_persist_unsparse0.xml,rawprogram1.xml,rawprogram2.xml,rawprogram3.xml,rawprogram4.xml,rawprogram5.xml --sendxml=patch0.xml,patch1.xml,patch2.xml,patch3.xml,patch4.xml,patch5.xml --setactivepartition=1 --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
+        string rawArg = string.Join(",", pkg.RawProgramXmls);
+        string patchArg = pkg.PatchXmls.Count > 0 ? $" --sendxml={string.Join(",", pkg.PatchXmls)}" : string.Empty;
+        string args = $"--port=\\\\.\\{comPort} --search_path=\"{pkg.ImageDir}\" --sendxml={rawArg}{patchArg} --setactivepartition=1 --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
         bool sawFinished = false;
 
         int rc = RunStreamingProcess(pkg.FhLoaderPath, args, pkg.RootPath, line =>
@@ -620,16 +1046,44 @@ internal static class CoreEngine
     }
 
     public static bool FlashRootOnly(OfficialPackageInfo? pkg, string comPort, Action<int>? onProgress, Action<string>? log)
+        => FlashRootOnly(pkg, comPort, null, onProgress, log);
+
+    public static bool FlashRootOnly(
+        OfficialPackageInfo? pkg,
+        string comPort,
+        string? customInitBootImgPath,
+        Action<int>? onProgress,
+        Action<string>? log)
     {
         if (pkg == null || !pkg.IsValid)
         {
-            log?.Invoke("[错误] 未找到官方 088 包中的 Sahara / fh_loader 工具。");
+            log?.Invoke("[错误] 未找到系统包中的 Sahara / fh_loader 工具。");
             return false;
         }
 
-        if (!Config.HasRequiredRootFiles())
+        string efispSrc = Path.Combine(Config.RootFilesDir, "efisp_generic_nolog_nosn(1).efi");
+        string fallbackXml = Path.Combine(Config.RootFilesDir, "rawprogram4.xml");
+        if (!File.Exists(efispSrc) || !File.Exists(fallbackXml))
         {
-            log?.Invoke("[错误] 02_root_files 目录文件不完整。");
+            log?.Invoke("[错误] 02_root_files 目录缺少 efisp 或 rawprogram4.xml。");
+            return false;
+        }
+
+        bool useCustomImg = !string.IsNullOrWhiteSpace(customInitBootImgPath);
+        string initBootSrc = useCustomImg
+            ? customInitBootImgPath!
+            : Path.Combine(Config.RootFilesDir, "y7005ksu.img");
+
+        if (!File.Exists(initBootSrc))
+        {
+            log?.Invoke($"[错误] KSU Root 镜像不存在：{initBootSrc}");
+            return false;
+        }
+
+        FileInfo imgInfo = new(initBootSrc);
+        if (imgInfo.Length <= 0 || imgInfo.Length > Config.MaxInitBootBytes)
+        {
+            log?.Invoke($"[错误] init_boot 镜像大小异常（{imgInfo.Length} B），必须 > 0 且 <= {Config.MaxInitBootBytes} B (8 MB)。");
             return false;
         }
 
@@ -639,39 +1093,129 @@ internal static class CoreEngine
         }
 
         onProgress?.Invoke(20);
-        log?.Invoke("[2/2] 正在写入 init_boot_a (KernelSU) + efisp (开机免小字)...");
+        string sourceDesc = useCustomImg ? $"自定义镜像 ({imgInfo.Name})" : "默认内置 (y7005ksu.img)";
+        log?.Invoke($"[2/2] 正在写入 init_boot_a [{sourceDesc}] + efisp (开机免小字)...");
 
-        string args = $"--port=\\\\.\\{comPort} --search_path=\"{Config.RootFilesDir}\" --sendxml=rawprogram4.xml --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
-        bool sawFinished = false;
-
-        int rc = RunStreamingProcess(pkg.FhLoaderPath, args, Config.RootFilesDir, line =>
+        string tempWorkDir = Path.Combine(Path.GetTempPath(), "Y700FlashTool_Root_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempWorkDir);
+        try
         {
-            if (line.IndexOf("All Finished Successfully", StringComparison.OrdinalIgnoreCase) >= 0)
+            string targetInitBootName = useCustomImg ? "init_boot_custom.img" : "y7005ksu.img";
+            string targetEfispName = "efisp_generic_nolog_nosn(1).efi";
+            File.Copy(initBootSrc, Path.Combine(tempWorkDir, targetInitBootName), overwrite: true);
+            File.Copy(efispSrc, Path.Combine(tempWorkDir, targetEfispName), overwrite: true);
+
+            string pkgXml4 = Path.Combine(pkg.ImageDir, "rawprogram4.xml");
+            string xmlSource = File.Exists(pkgXml4) ? pkgXml4 : fallbackXml;
+            if (!BuildMinimalRootRawProgramXml(
+                xmlSource,
+                fallbackXml,
+                Path.Combine(tempWorkDir, "rawprogram4.xml"),
+                targetInitBootName,
+                targetEfispName,
+                imgInfo.Length,
+                log))
             {
-                sawFinished = true;
+                return false;
             }
 
-            Match m = Regex.Match(line, @"(\d+(?:\.\d+)?)%");
-            if (m.Success && double.TryParse(m.Groups[1].Value, out double rawPct))
+            string args = $"--port=\\\\.\\{comPort} --search_path=\"{tempWorkDir}\" --sendxml=rawprogram4.xml --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
+            bool sawFinished = false;
+
+            int rc = RunStreamingProcess(pkg.FhLoaderPath, args, tempWorkDir, line =>
             {
-                int mapped = Math.Min(99, Math.Max(20, 20 + (int)(rawPct * 0.79)));
-                onProgress?.Invoke(mapped);
+                if (line.IndexOf("All Finished Successfully", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    sawFinished = true;
+                }
+
+                Match m = Regex.Match(line, @"(\d+(?:\.\d+)?)%");
+                if (m.Success && double.TryParse(m.Groups[1].Value, out double rawPct))
+                {
+                    int mapped = Math.Min(99, Math.Max(20, 20 + (int)(rawPct * 0.79)));
+                    onProgress?.Invoke(mapped);
+                }
+
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    log?.Invoke("[fh_loader] " + line);
+                }
+            });
+
+            if (rc != 0 || !sawFinished)
+            {
+                log?.Invoke($"[失败] fh_loader 写入 root 失败（rc={rc}）。");
+                return false;
             }
 
-            if (!string.IsNullOrWhiteSpace(line))
-            {
-                log?.Invoke("[fh_loader] " + line);
-            }
-        });
-
-        if (rc != 0 || !sawFinished)
+            onProgress?.Invoke(100);
+            return true;
+        }
+        finally
         {
-            log?.Invoke($"[失败] fh_loader 写入 root 失败（rc={rc}）。");
-            return false;
+            try
+            {
+                if (Directory.Exists(tempWorkDir)) Directory.Delete(tempWorkDir, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static bool BuildMinimalRootRawProgramXml(
+        string primaryXmlPath,
+        string fallbackXmlPath,
+        string outputXmlPath,
+        string initBootFileName,
+        string efispFileName,
+        long initBootBytes,
+        Action<string>? log)
+    {
+        XElement? FindProgramNode(string xmlPath, string label)
+        {
+            if (!File.Exists(xmlPath)) return null;
+            XDocument doc = XDocument.Load(xmlPath);
+            return doc.Root?.Elements("program")
+                .FirstOrDefault(el => string.Equals((string?)el.Attribute("label"), label, StringComparison.OrdinalIgnoreCase));
         }
 
-        onProgress?.Invoke(100);
-        return true;
+        try
+        {
+            XElement? initNode = FindProgramNode(primaryXmlPath, "init_boot_a") ?? FindProgramNode(fallbackXmlPath, "init_boot_a");
+            XElement? efispNode = FindProgramNode(primaryXmlPath, "efisp") ?? FindProgramNode(fallbackXmlPath, "efisp");
+
+            if (initNode == null || efispNode == null)
+            {
+                log?.Invoke("[错误] rawprogram4.xml 中未找到 init_boot_a 或 efisp 分区定义。");
+                return false;
+            }
+
+            long sectorSize = long.TryParse((string?)initNode.Attribute("SECTOR_SIZE_IN_BYTES"), out long ss) ? ss : 4096;
+            long numSectors = long.TryParse((string?)initNode.Attribute("num_partition_sectors"), out long ns) ? ns : 2048;
+            long maxBytes = sectorSize * numSectors;
+            if (initBootBytes > maxBytes)
+            {
+                log?.Invoke($"[错误] 所选镜像（{initBootBytes} B）超过目标 init_boot_a 分区容量（{maxBytes} B）。");
+                return false;
+            }
+
+            XElement initCopy = new(initNode);
+            initCopy.SetAttributeValue("filename", initBootFileName);
+            XElement efispCopy = new(efispNode);
+            efispCopy.SetAttributeValue("filename", efispFileName);
+
+            XDocument outDoc = new(
+                new XDeclaration("1.0", "utf-8", null),
+                new XElement("data", initCopy, efispCopy));
+            outDoc.Save(outputXmlPath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke("[错误] 解析 rawprogram4.xml 失败：" + ex.Message);
+            return false;
+        }
     }
 
     private static bool RunSahara(OfficialPackageInfo pkg, string comPort, Action<string>? log)

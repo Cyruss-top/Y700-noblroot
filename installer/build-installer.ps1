@@ -46,6 +46,10 @@ Copy-Item -Force -Recurse (Join-Path $kitRoot "04_tools\adb\*") $dstAdb
 Copy-Item -Force (Join-Path $kitRoot "04_tools\7zr.exe") $dstTools
 Copy-Item -Force (Join-Path $kitRoot "04_tools\ndm\NeatDM.exe") $dstNdm
 Copy-Item -Force (Join-Path $kitRoot "04_tools\apks\KSU管理器.apk") $dstApks
+$ksuBackupApk = Join-Path $kitRoot "04_tools\apks\KSU管理器_备用.apk"
+if (Test-Path $ksuBackupApk) {
+    Copy-Item -Force $ksuBackupApk $dstApks
+}
 Copy-Item -Force (Join-Path $kitRoot "04_tools\紫罗兰工具箱V3.2.exe") $dstTools
 
 # Ensure UTF-8 BOM on .iss and .isl so Inno Setup 6 reads Chinese strings cleanly

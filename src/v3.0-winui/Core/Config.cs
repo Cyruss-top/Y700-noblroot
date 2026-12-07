@@ -22,6 +22,14 @@ internal static class Config
     public const string ArchivePassword = "FC(fv:SknR";
     public const long ExpectedArchiveSize = 10048999680L;
 
+    // === KernelSU 官方 Release 配置（未自定义时默认下载最新版，兜底 v3.3.1） ===
+    public const string KernelSuReleasesLatestPage = "https://github.com/tiann/KernelSU/releases/latest";
+    public const string KernelSuReleasesLatestApi = "https://api.github.com/repos/tiann/KernelSU/releases/latest";
+    public const string KernelSuFallbackTag = "v3.3.1";
+    public const string KernelSuFallbackApkName = "KernelSU_v3.3.1_32680-release.apk";
+    public const string KernelSuFallbackApkUrl = "https://github.com/tiann/KernelSU/releases/download/v3.3.1/KernelSU_v3.3.1_32680-release.apk";
+    public const long MaxInitBootBytes = 8L * 1024 * 1024;
+
     // === 目标机型基线 ===
     public const string ExpectedModel = "TB323FU";
     public const string ExpectedVersion = "ZUXOS_2.0.12.088_260610_PRC";
@@ -38,7 +46,13 @@ internal static class Config
     public static string NdmPath => Path.Combine(ToolsDir, "ndm", "NeatDM.exe");
     public static string SevenZrPath => Path.Combine(ToolsDir, "7zr.exe");
     public static string KsuApkPath => Path.Combine(ToolsDir, "apks", "KSU管理器.apk");
+    public static string KsuBackupApkPath => Path.Combine(ToolsDir, "apks", "KSU管理器_备用.apk");
     public static string VioletToolPath => Path.Combine(ToolsDir, "紫罗兰工具箱V3.2.exe");
+
+    public static string CacheDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Y700FlashTool",
+        "cache");
 
     public static string SettingsFilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
