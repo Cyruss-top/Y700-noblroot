@@ -17,14 +17,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
 
-    <Version>1.0.2</Version>
-    <AssemblyVersion>1.0.2.0</AssemblyVersion>
-    <FileVersion>1.0.2.0</FileVersion>
-    <Product>Y700 五代免解BL一键刷机工具 V1.0.2</Product>
-    <AssemblyTitle>Y700 五代免解BL一键刷机工具</AssemblyTitle>
+    <Version>1.0.3</Version>
+    <AssemblyVersion>1.0.3.0</AssemblyVersion>
+    <FileVersion>1.0.3.0</FileVersion>
+    <Product>菠萝工具箱 V1.0.3</Product>
+    <AssemblyTitle>菠萝工具箱</AssemblyTitle>
     <Company>菠萝味的鱼Z</Company>
     <Copyright>Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved</Copyright>
-    <Description>菠萝味的鱼Z · 联想拯救者 Y700 五代 TB323FU 免解BL 真正的一键自动化刷机Root工具</Description>
+    <Description>菠萝味的鱼Z · 联想拯救者 Y700 四代(TB322FC)/五代(TB323FU) 免解BL 自动提取修补一键刷机 Root 工具</Description>
   </PropertyGroup>
 
   <ItemGroup>

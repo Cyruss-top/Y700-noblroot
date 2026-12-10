@@ -24,7 +24,7 @@
                 <Image x:Name="TitleBarIcon" Width="20" Height="20" />
                 <TextBlock
                     x:Name="TxtAppTitle"
-                    Text="Y700 五代免解BL 一键刷机工具"
+                    Text="菠萝工具箱"
                     FontSize="13"
                     FontWeight="SemiBold"
                     VerticalAlignment="Center" />
@@ -35,11 +35,19 @@
                     VerticalAlignment="Center">
                     <TextBlock
                         x:Name="TxtVersionBadge"
-                        Text="V1.0.2"
+                        Text="V1.0.3"
                         FontSize="11"
                         FontWeight="SemiBold"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </Border>
+                <ComboBox
+                    x:Name="CmbTargetModel"
+                    MinWidth="180"
+                    Margin="6,0,0,0"
+                    FontSize="12"
+                    VerticalAlignment="Center"
+                    SelectionChanged="OnTargetModelChanged"
+                    ToolTipService.ToolTip="选择目标机型（连接 ADB 后自动识别同步）" />
             </StackPanel>
 
             <!-- 中间可拖动区域 -->
@@ -50,7 +58,7 @@
                 <Button
                     x:Name="BtnEnvManager"
                     Click="OnOpenEnvManagerClick"
-                    ToolTipService.ToolTip="管理与下载运行环境组件 (ADB / 7zr / NDM / KSU / 紫罗兰)"
+                    ToolTipService.ToolTip="管理与下载运行环境组件 (ADB / 7zr / NDM / KSU / ksud修补 / 紫罗兰)"
                     Padding="9,5"
                     CornerRadius="6">
                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -104,7 +112,7 @@
             SelectionChanged="OnNavSelectionChanged">
 
             <NavigationView.MenuItems>
-                <NavigationViewItemHeader Content="刷机流程 (TB323FU)" />
+                <NavigationViewItemHeader x:Name="NavFlowHeader" Content="刷机流程 (TB323FU)" />
                 <NavigationViewItem x:Name="NavStep1" Tag="step1" Content="1. 准备系统包">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE896;" />
@@ -186,8 +194,8 @@
                     <!-- Page 1: 准备系统包 -->
                     <StackPanel x:Name="PageStep1" Spacing="14" Visibility="Visible">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="准备系统固件包（推荐 2.0.12.088 稳定版）" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="推荐一键下载较稳定的 2.0.12.088 官方包；也支持填写其他系统链接拉起 NDM 下载、或导入本地压缩包 / 已解压系统包目录。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock x:Name="S1PageTitle" Text="准备系统固件包（支持四代 / 五代任意版本官方包）" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock x:Name="S1PageSubtitle" Text="五代支持一键下载较稳定的 2.0.12.088 官方包；四代/任意版本支持填入直链拉起 NDM 下载、或导入本地压缩包 / 已解压官方 9008 系统包目录。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -206,7 +214,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="4">
-                                        <TextBlock Text="主操作（推荐 2.0.12.088 较稳定）" Style="{StaticResource SectionTitleStyle}" />
+                                        <TextBlock x:Name="S1PrimarySectionTitle" Text="主操作（推荐 2.0.12.088 较稳定）" Style="{StaticResource SectionTitleStyle}" />
                                         <TextBlock x:Name="S1PrimaryHint" Text="点击右侧按钮一键下载 2.0.12.088 推荐系统包或自动解压已识别固件" Style="{StaticResource CaptionSecondaryStyle}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -260,7 +268,7 @@
                                         x:Name="S1TxtArchivePwd"
                                         Grid.Column="1"
                                         PlaceholderText="默认 FC(fv:SknR（若自定义包无密码可留空）" />
-                                    <Button Grid.Column="2" Content="复制 088 密码" Click="OnCopyPasswordClick" />
+                                    <Button x:Name="S1BtnCopy088Pwd" Grid.Column="2" Content="复制官方包密码" Click="OnCopyPasswordClick" />
                                 </Grid>
 
                                 <Grid ColumnSpacing="12">
@@ -277,7 +285,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                                     <Button Content="导入压缩包 (.7z/.zip)" Click="OnBrowseArchiveClick" />
                                     <Button Content="导入已解压系统包目录" Click="OnBrowseOfficialDirClick" />
-                                    <Button Content="复制 088 链接" Click="OnCopyDownloadUrlClick" />
+                                    <Button x:Name="S1BtnCopy088Url" Content="复制 088 链接" Click="OnCopyDownloadUrlClick" />
                                     <Button Content="打开固件目录" Click="OnOpenOfficialDirClick" />
                                     <Button Content="恢复默认扫描" Click="OnResetCustomPackageClick" />
                                 </StackPanel>
@@ -298,7 +306,7 @@
                             IsClosable="False"
                             Severity="Informational"
                             Title="等待连接 ADB 设备"
-                            Message="请开启 USB 调试后连接电脑；若设备已在 9008 模式且确认为 TB323FU，可直接切到第 3 步。" />
+                            Message="请开启 USB 调试后连接电脑；支持自动识别 Y700 五代 (TB323FU) 与四代 (TB322FC)。若已在 9008 模式且已选对机型，可直接切到第 3 步。" />
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
@@ -341,7 +349,7 @@
                     <StackPanel x:Name="PageStep3" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
                             <TextBlock Text="刷入系统固件包 (EDL 9008)" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="支持推荐 2.0.12.088 稳定版或自定义系统包；已开启 USB 调试时支持自动进入或在电脑点击【一键进入 9008】（备用：关机按住音量+插线）。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="支持五代 088 或四代/五代任意版本官方 9008 包（严格校验机型防混刷）；已开启 USB 调试时支持自动进入或在电脑点击【一键进入 9008】。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -414,8 +422,8 @@
                     <!-- Page 4: 刷入 Root -->
                     <StackPanel x:Name="PageStep4" Spacing="14" Visibility="Collapsed">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="刷入 KernelSU Root + 选择安装 KSU 管理器" Style="{StaticResource PageTitleStyle}" />
-                            <TextBlock Text="仅写入 LUN 4 的 init_boot_a 与 efisp（约 1 分钟）；支持自定义 KSU 版本镜像（.img）及选择自定义管理器 APK，未自定义时默认安装 GitHub 官方最新版 KernelSU。" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="刷入 KernelSU Root + 自动提取修补与管理器" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="自动匹配官包中 init_boot 与 efisp 所在 LUN 动态写入（约 1 分钟）；支持从四代/五代任意版本官包自动提取 init_boot 并调用 ksud 修补生成对应 Root 镜像。" Style="{StaticResource CaptionSecondaryStyle}" />
                         </StackPanel>
 
                         <InfoBar
@@ -428,9 +436,10 @@
 
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="本地载荷与自定义 KSU 版本 (init_boot_a)" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="本地载荷与自动修补 (init_boot + efisp)" Style="{StaticResource SectionTitleStyle}" />
                                 <Grid RowSpacing="8" ColumnSpacing="16">
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -441,16 +450,33 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Row="0" Grid.Column="0" Text="KSU Root 镜像" Style="{StaticResource KeyLabelStyle}" />
                                     <TextBlock x:Name="S4ValKsuImg" Grid.Row="0" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="免黄字 EFI 与 XML" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="免黄字 EFI 与分区" Style="{StaticResource KeyLabelStyle}" />
                                     <TextBlock x:Name="S4ValRootFiles" Grid.Row="1" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="EDL 烧录工具链" Style="{StaticResource KeyLabelStyle}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="EDL 工具链与 Sahara" Style="{StaticResource KeyLabelStyle}" />
                                     <TextBlock x:Name="S4ValEdlTools" Grid.Row="2" Grid.Column="1" Text="-" Style="{StaticResource ValueLabelStyle}" />
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="内核 KMI 版本" Style="{StaticResource KeyLabelStyle}" />
+                                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="10">
+                                        <ComboBox x:Name="S4CmbKmi" MinWidth="200" SelectionChanged="OnKmiSelectionChanged" />
+                                        <TextBlock x:Name="S4ValDetectedKmi" Text="-" VerticalAlignment="Center" Style="{StaticResource CaptionSecondaryStyle}" />
+                                    </StackPanel>
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                                    <Button Content="选择自定义 KSU 镜像 (.img)" Click="OnBrowseKsuImgClick" />
-                                    <Button Content="恢复默认内置镜像" Click="OnResetKsuImgClick" />
+                                    <Button
+                                        x:Name="S4BtnAutoPatch"
+                                        Style="{ThemeResource AccentButtonStyle}"
+                                        Content="从当前系统包自动提取并修补 KSU 镜像"
+                                        Click="OnAutoPatchKsuClick" />
+                                    <Button Content="选择自定义 .img" Click="OnBrowseKsuImgClick" />
+                                    <Button x:Name="S4BtnResetKsuImg" Content="恢复默认内置镜像" Click="OnResetKsuImgClick" />
+                                    <Button x:Name="S4BtnRestoreStock" Content="还原官包原厂 init_boot（救回）" Click="OnRestoreStockInitBootClick" />
                                 </StackPanel>
+
+                                <ProgressBar x:Name="S4PatchProgressBar" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" />
+                                <TextBlock
+                                    x:Name="S4PatchStatusText"
+                                    Text="提示：导入四代或五代任意版本官包后，点击上方蓝色按钮即可自动提取 init_boot 并用 ksud 修补为匹配版本的 KSU 镜像。"
+                                    Style="{StaticResource CaptionSecondaryStyle}" />
                             </StackPanel>
                         </Border>
 
@@ -604,7 +630,7 @@
                                     <Button Content="环境组件管理 (下载 ADB/驱动等)" Click="OnOpenEnvManagerClick" />
                                     <Button Content="打开紫罗兰工具箱 (装 9008 驱动)" Click="OnOpenVioletClick" />
                                     <Button Content="打开固件目录" Click="OnOpenOfficialDirClick" />
-                                    <Button Content="复制 088 解压密码 (FC(fv:SknR)" Click="OnCopyPasswordClick" />
+                                    <Button Content="复制官方包解压密码 (FC(fv:SknR)" Click="OnCopyPasswordClick" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

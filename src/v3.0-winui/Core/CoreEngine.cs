@@ -96,7 +96,7 @@ internal static class CoreEngine
             {
                 candidates.Add(Path.Combine(kitParent.FullName, "TB323_ZUXOS_2.0.12.088_Tool"));
                 candidates.Add(Path.Combine(kitParent.FullName, "TB323_ZUXOS_2.0.12.088_Tool", "TB323_ZUXOS_2.0.12.088_Tool"));
-                foreach (string pattern in new[] { "*088*", "*TB323*", "*ZUXOS*" })
+                foreach (string pattern in new[] { "*088*", "*TB323*", "*TB322*", "*Y700*", "*ZUXOS*", "*ZUI*" })
                 {
                     foreach (string dir in Directory.GetDirectories(kitParent.FullName, pattern))
                     {
@@ -149,7 +149,7 @@ internal static class CoreEngine
         if (!Directory.Exists(dir)) return info;
 
         string imageDir = Path.Combine(dir, "image");
-        if (!Directory.Exists(imageDir) && File.Exists(Path.Combine(dir, "multi_image_qti.mbn")))
+        if (!Directory.Exists(imageDir) && !string.IsNullOrEmpty(FindFirehoseProgrammer(dir)))
         {
             imageDir = dir;
         }
@@ -162,9 +162,8 @@ internal static class CoreEngine
             ? Path.Combine(dir, "tool", "fh_loader.exe")
             : Path.Combine(dir, "fh_loader.exe");
 
-        bool hasBootFirehose = File.Exists(Path.Combine(imageDir, "multi_image_qti.mbn"))
-            && File.Exists(Path.Combine(imageDir, "prog_firehose_ddr.elf"));
-        if (!hasBootFirehose) return info;
+        string? firehoseProg = FindFirehoseProgrammer(imageDir);
+        if (string.IsNullOrEmpty(firehoseProg)) return info;
         if (!File.Exists(saharaPath) || !File.Exists(fhLoaderPath)) return info;
 
         List<string> rawPrograms = new();
@@ -176,7 +175,7 @@ internal static class CoreEngine
                 break;
             }
         }
-        for (int i = 1; i <= 5; i++)
+        for (int i = 1; i <= 7; i++)
         {
             string normal = $"rawprogram{i}.xml";
             string unsparse = $"rawprogram_unsparse{i}.xml";
@@ -205,7 +204,7 @@ internal static class CoreEngine
         if (rawPrograms.Count == 0) return info;
 
         List<string> patches = new();
-        for (int i = 0; i <= 5; i++)
+        for (int i = 0; i <= 7; i++)
         {
             string pName = $"patch{i}.xml";
             if (File.Exists(Path.Combine(imageDir, pName)))
@@ -236,16 +235,276 @@ internal static class CoreEngine
         {
         }
 
+        string detectedModel = DetectPackageModel(dir, imageDir);
+        (string saharaArgs, string saharaSource) = ParseSaharaArgsFromPackage(dir, imageDir, detectedModel);
+        string? initBootImg = FindImageFile(imageDir, "init_boot.img", "init_boot_a.img");
+        string? bootImg = FindImageFile(imageDir, "boot.img", "boot_a.img");
+        string? detectedKmi = TryDetectKmiFromBootImage(bootImg);
+
         info.ImageDir = imageDir;
         info.SaharaPath = saharaPath;
         info.FhLoaderPath = fhLoaderPath;
         info.ImageFileCount = imageFileCount;
         info.RawProgramXmls = rawPrograms;
         info.PatchXmls = patches;
-        info.IsRecommended088 = dir.IndexOf("2.0.12.088", StringComparison.OrdinalIgnoreCase) >= 0
-            || dir.IndexOf("088", StringComparison.OrdinalIgnoreCase) >= 0;
+        info.DetectedModel = detectedModel;
+        info.SaharaArgs = saharaArgs;
+        info.SaharaSource = saharaSource;
+        info.InitBootImgPath = initBootImg;
+        info.BootImgPath = bootImg;
+        info.DetectedKmi = detectedKmi;
+        info.IsRecommended088 = string.Equals(detectedModel, "TB323FU", StringComparison.OrdinalIgnoreCase)
+            && (dir.IndexOf("2.0.12.088", StringComparison.OrdinalIgnoreCase) >= 0
+                || dir.IndexOf("088", StringComparison.OrdinalIgnoreCase) >= 0);
         info.IsValid = true;
         return info;
+    }
+
+    private static string? FindImageFile(string imageDir, params string[] names)
+    {
+        foreach (string name in names)
+        {
+            string p = Path.Combine(imageDir, name);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    private static string? FindFirehoseProgrammer(string imageDir)
+    {
+        if (!Directory.Exists(imageDir)) return null;
+        string preferred = Path.Combine(imageDir, "prog_firehose_ddr.elf");
+        if (File.Exists(preferred)) return preferred;
+
+        try
+        {
+            foreach (string pattern in new[] { "prog_*firehose*.elf", "xbl_s_devprg*.melf", "xbl_s_devprg*.elf", "*firehose*.elf", "*devprg*.melf", "*devprg*.elf" })
+            {
+                string? found = Directory.GetFiles(imageDir, pattern).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+                if (!string.IsNullOrEmpty(found)) return found;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private static string DetectPackageModel(string rootDir, string imageDir)
+    {
+        static string MatchHint(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            if (text.IndexOf("TB322FC", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("TB322_", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("TB322-", StringComparison.OrdinalIgnoreCase) >= 0
+                || Regex.IsMatch(text, @"\bTB322\b", RegexOptions.IgnoreCase))
+            {
+                return "TB322FC";
+            }
+            if (text.IndexOf("TB323FU", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("TB323_", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("TB323-", StringComparison.OrdinalIgnoreCase) >= 0
+                || Regex.IsMatch(text, @"\bTB323\b", RegexOptions.IgnoreCase)
+                || text.IndexOf("baldur", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "TB323FU";
+            }
+            return string.Empty;
+        }
+
+        string m = MatchHint(rootDir);
+        if (!string.IsNullOrEmpty(m)) return m;
+
+        string? parent = Directory.GetParent(rootDir)?.Name;
+        if (!string.IsNullOrEmpty(parent))
+        {
+            m = MatchHint(parent);
+            if (!string.IsNullOrEmpty(m)) return m;
+        }
+
+        try
+        {
+            foreach (string scriptDir in new[] { rootDir, Path.Combine(rootDir, "tool") })
+            {
+                if (!Directory.Exists(scriptDir)) continue;
+                foreach (string script in Directory.GetFiles(scriptDir, "*.bat").Concat(Directory.GetFiles(scriptDir, "*.cmd")))
+                {
+                    FileInfo fi = new(script);
+                    if (fi.Length > 512_000) continue;
+                    string content = File.ReadAllText(script);
+                    m = MatchHint(content);
+                    if (!string.IsNullOrEmpty(m)) return m;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return string.Empty;
+    }
+
+    private static (string Args, string Source) ParseSaharaArgsFromPackage(string rootDir, string imageDir, string detectedModel)
+    {
+        List<string> scriptDirs = new() { rootDir, Path.Combine(rootDir, "tool") };
+        foreach (string sDir in scriptDirs)
+        {
+            if (!Directory.Exists(sDir)) continue;
+            IEnumerable<string> scripts;
+            try
+            {
+                scripts = Directory.GetFiles(sDir, "*.bat")
+                    .Concat(Directory.GetFiles(sDir, "*.cmd"))
+                    .OrderBy(p => p, StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (string script in scripts)
+            {
+                try
+                {
+                    if (new FileInfo(script).Length > 512_000) continue;
+                    string raw = File.ReadAllText(script);
+                    string normalized = Regex.Replace(raw, @"\^\r?\n", " ");
+                    foreach (string line in normalized.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (line.IndexOf("QSaharaServer", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        MatchCollection pairs = Regex.Matches(line, @"-s\s+(\d+):([^\s""]+)", RegexOptions.IgnoreCase);
+                        if (pairs.Count == 0) continue;
+
+                        List<string> built = new();
+                        bool allExist = true;
+                        foreach (Match p in pairs)
+                        {
+                            string slot = p.Groups[1].Value;
+                            string rawFile = p.Groups[2].Value.Trim().Trim('"');
+                            string fileName = Path.GetFileName(rawFile.Replace('/', '\\'));
+                            if (string.IsNullOrEmpty(fileName) || !File.Exists(Path.Combine(imageDir, fileName)))
+                            {
+                                allExist = false;
+                                break;
+                            }
+                            built.Add($"-s {slot}:{fileName}");
+                        }
+
+                        if (allExist && built.Count > 0)
+                        {
+                            return (string.Join(" ", built), $"官包脚本 ({Path.GetFileName(script)})");
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        string[] gen5Required =
+        {
+            "multi_image_qti.mbn", "multi_image.mbn", "xbl_sc.elf", "signed_firmware_soc_view.elf",
+            "sequencer_ram.elf", "tme_config.elf", "prog_firehose_ddr.elf", "xbl_config_devprg.elf"
+        };
+        if (!string.Equals(detectedModel, "TB322FC", StringComparison.OrdinalIgnoreCase)
+            && gen5Required.All(f => File.Exists(Path.Combine(imageDir, f))))
+        {
+            return (Config.GetProfile("TB323FU").FallbackSaharaArgs, "五代预设 8 镜像序列");
+        }
+
+        string? prog = FindFirehoseProgrammer(imageDir);
+        if (!string.IsNullOrEmpty(prog))
+        {
+            string progName = Path.GetFileName(prog);
+            return ($"-s 13:{progName}", $"自动推断单编程器 ({progName})");
+        }
+
+        return (string.Empty, "未识别 Sahara 序列");
+    }
+
+    public static string? ParseKmiFromKernelString(string? kernelString)
+    {
+        if (string.IsNullOrWhiteSpace(kernelString)) return null;
+        Match m = Regex.Match(kernelString, @"(\d+\.\d+)(?:\.\d+)?[^\r\n\0\s]*(android\d+)", RegexOptions.IgnoreCase);
+        if (!m.Success) return null;
+        return $"{m.Groups[2].Value.ToLowerInvariant()}-{m.Groups[1].Value}";
+    }
+
+    public static string? TryDetectKmiFromBootImage(string? bootImgPath)
+    {
+        if (string.IsNullOrWhiteSpace(bootImgPath) || !File.Exists(bootImgPath)) return null;
+
+        try
+        {
+            FileInfo fi = new(bootImgPath);
+            if (fi.Length <= 0 || fi.Length > 134_217_728) return null;
+
+            byte[] data = File.ReadAllBytes(bootImgPath);
+            string? direct = ScanBytesForKmi(data, data.Length);
+            if (!string.IsNullOrEmpty(direct)) return direct;
+
+            // 尝试定位 gzip 压缩内核魔数 (1F 8B 08) 并解压前 512 KB 匹配内核版本串
+            int scanLimit = Math.Min(data.Length - 10, 48 * 1024 * 1024);
+            for (int i = 0; i < scanLimit; i++)
+            {
+                if (data[i] == 0x1F && data[i + 1] == 0x8B && data[i + 2] == 0x08)
+                {
+                    try
+                    {
+                        using MemoryStream ms = new(data, i, data.Length - i, writable: false);
+                        using GZipStream gz = new(ms, CompressionMode.Decompress);
+                        byte[] buf = new byte[512 * 1024];
+                        int totalRead = 0;
+                        while (totalRead < buf.Length)
+                        {
+                            int n = gz.Read(buf, totalRead, buf.Length - totalRead);
+                            if (n <= 0) break;
+                            totalRead += n;
+                        }
+                        if (totalRead > 64)
+                        {
+                            string? fromGz = ScanBytesForKmi(buf, totalRead);
+                            if (!string.IsNullOrEmpty(fromGz)) return fromGz;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private static string? ScanBytesForKmi(byte[] buf, int len)
+    {
+        byte[] marker = Encoding.ASCII.GetBytes("Linux version ");
+        for (int i = 0; i <= len - marker.Length; i++)
+        {
+            if (buf[i] != marker[0]) continue;
+            bool match = true;
+            for (int j = 1; j < marker.Length; j++)
+            {
+                if (buf[i + j] != marker[j])
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (!match) continue;
+
+            int snippetLen = Math.Min(192, len - i);
+            string snippet = Encoding.ASCII.GetString(buf, i, snippetLen);
+            string? kmi = ParseKmiFromKernelString(snippet);
+            if (!string.IsNullOrEmpty(kmi)) return kmi;
+        }
+        return null;
     }
 
     public static ArchiveInfo? FindArchive7z(string? customFile)
@@ -284,7 +543,7 @@ internal static class CoreEngine
             candidates.Add(Path.Combine(dir, Config.ArchiveName));
             try
             {
-                foreach (string pat in new[] { "TB323*.7z", "*ZUXOS*.7z", "TB323*.zip", "*ZUXOS*.zip" })
+                foreach (string pat in new[] { "TB323*.7z", "TB322*.7z", "*ZUXOS*.7z", "*ZUI*.7z", "*Y700*.7z", "TB323*.zip", "TB322*.zip", "*ZUXOS*.zip", "*ZUI*.zip", "*Y700*.zip" })
                 {
                     foreach (string f in Directory.GetFiles(dir, pat))
                     {
@@ -512,7 +771,7 @@ internal static class CoreEngine
         OfficialPackageInfo pkg = FindOfficialPackage(extractDir, baseRoot);
         if (!pkg.IsValid)
         {
-            log?.Invoke("[错误] 解压结束，但未找到完整的 image\\multi_image_qti.mbn 与 tool 工具。");
+            log?.Invoke("[错误] 解压结束，但未找到完整的 image\\firehose 编程器与 tool 工具。");
             return false;
         }
 
@@ -795,7 +1054,8 @@ internal static class CoreEngine
     public static EdlEnterResult RebootToEdlAndWait(
         int timeoutSeconds,
         Action<string>? onStatus,
-        Action<string>? log)
+        Action<string>? log,
+        string? expectedModel = null)
     {
         List<EdlPortInfo> existing = Detect9008Ports();
         if (existing.Count > 0)
@@ -821,12 +1081,22 @@ internal static class CoreEngine
             return new EdlEnterResult { Success = false, Message = msg };
         }
 
-        if (!string.Equals(adb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+        if (!Config.IsSupportedModel(adb.Model))
         {
             return new EdlEnterResult
             {
                 Success = false,
-                Message = $"机型不匹配（读到：{adb.Model}），仅限 {Config.ExpectedModel}，已拦截进入 9008。"
+                Message = $"机型不受支持（读到：{adb.Model}），仅限 Y700 四代 (TB322FC) 与五代 (TB323FU)，已拦截进入 9008。"
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedModel)
+            && !string.Equals(adb.Model, expectedModel, StringComparison.OrdinalIgnoreCase))
+        {
+            return new EdlEnterResult
+            {
+                Success = false,
+                Message = $"当前选择机型为 {expectedModel}，但设备实测为 {adb.Model}，已拦截进入 9008。"
             };
         }
 
@@ -947,12 +1217,14 @@ internal static class CoreEngine
     }
 
     public static bool FlashRootOnly(OfficialPackageInfo? pkg, string comPort, Action<int>? onProgress, Action<string>? log)
-        => FlashRootOnly(pkg, comPort, null, onProgress, log);
+        => FlashRootOnly(pkg, Config.ExpectedModel, comPort, null, null, onProgress, log);
 
     public static bool FlashRootOnly(
         OfficialPackageInfo? pkg,
+        string targetModel,
         string comPort,
         string? customInitBootImgPath,
+        string? slotSuffix,
         Action<int>? onProgress,
         Action<string>? log)
     {
@@ -962,56 +1234,61 @@ internal static class CoreEngine
             return false;
         }
 
-        string efispSrc = Path.Combine(Config.RootFilesDir, "efisp_generic_nolog_nosn(1).efi");
-        string fallbackXml = Path.Combine(Config.RootFilesDir, "rawprogram4.xml");
-        if (!File.Exists(efispSrc) || !File.Exists(fallbackXml))
+        if (!string.IsNullOrEmpty(pkg.DetectedModel)
+            && !string.Equals(pkg.DetectedModel, targetModel, StringComparison.OrdinalIgnoreCase))
         {
-            log?.Invoke("[错误] 02_root_files 目录缺少 efisp 或 rawprogram4.xml。");
+            log?.Invoke($"[拦截] 系统包识别机型 ({pkg.DetectedModel}) 与目标机型 ({targetModel}) 不一致，禁止写入！");
+            return false;
+        }
+
+        string? efispSrc = Config.ResolveEfispPath(targetModel);
+        if (string.IsNullOrEmpty(efispSrc) || !File.Exists(efispSrc))
+        {
+            log?.Invoke($"[错误] 02_root_files 目录缺少 {targetModel} 可用的 efisp 镜像。");
             return false;
         }
 
         bool useCustomImg = !string.IsNullOrWhiteSpace(customInitBootImgPath);
-        string initBootSrc = useCustomImg
-            ? customInitBootImgPath!
-            : Path.Combine(Config.RootFilesDir, "y7005ksu.img");
+        string? initBootSrc = useCustomImg
+            ? customInitBootImgPath
+            : Config.ResolveDefaultKsuImgPath(targetModel);
 
-        if (!File.Exists(initBootSrc))
+        if (string.IsNullOrEmpty(initBootSrc) || !File.Exists(initBootSrc))
         {
-            log?.Invoke($"[错误] KSU Root 镜像不存在：{initBootSrc}");
+            log?.Invoke($"[错误] 当前机型 ({targetModel}) 无内置 KSU 镜像，请先点击【从当前系统包自动提取并修补】或选择自定义 .img。");
             return false;
         }
 
         FileInfo imgInfo = new(initBootSrc);
-        if (imgInfo.Length <= 0 || imgInfo.Length > Config.MaxInitBootBytes)
+        if (imgInfo.Length <= 0 || imgInfo.Length > 64L * 1024 * 1024)
         {
-            log?.Invoke($"[错误] init_boot 镜像大小异常（{imgInfo.Length} B），必须 > 0 且 <= {Config.MaxInitBootBytes} B (8 MB)。");
+            log?.Invoke($"[错误] init_boot 镜像大小异常（{imgInfo.Length} B）。");
             return false;
         }
 
-        if (!RunSahara(pkg, comPort, log))
-        {
-            return false;
-        }
-
-        onProgress?.Invoke(20);
-        string sourceDesc = useCustomImg ? $"自定义镜像 ({imgInfo.Name})" : "默认内置 (y7005ksu.img)";
-        log?.Invoke($"[2/2] 正在写入 init_boot_a [{sourceDesc}] + efisp (开机免小字)...");
+        string targetInitLabel = string.Equals(slotSuffix, "_b", StringComparison.OrdinalIgnoreCase)
+            ? "init_boot_b"
+            : "init_boot_a";
 
         string tempWorkDir = Path.Combine(Path.GetTempPath(), "Y700FlashTool_Root_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempWorkDir);
         try
         {
-            string targetInitBootName = useCustomImg ? "init_boot_custom.img" : "y7005ksu.img";
-            string targetEfispName = "efisp_generic_nolog_nosn(1).efi";
+            string targetInitBootName = useCustomImg ? "init_boot_custom.img" : imgInfo.Name;
+            string targetEfispName = Path.GetFileName(efispSrc);
             File.Copy(initBootSrc, Path.Combine(tempWorkDir, targetInitBootName), overwrite: true);
             File.Copy(efispSrc, Path.Combine(tempWorkDir, targetEfispName), overwrite: true);
 
-            string pkgXml4 = Path.Combine(pkg.ImageDir, "rawprogram4.xml");
-            string xmlSource = File.Exists(pkgXml4) ? pkgXml4 : fallbackXml;
+            string? fallbackXml = string.Equals(targetInitLabel, "init_boot_a", StringComparison.OrdinalIgnoreCase)
+                ? Config.ResolveModelRawProgramXmlFallback(targetModel)
+                : null;
+
             if (!BuildMinimalRootRawProgramXml(
-                xmlSource,
+                pkg,
+                targetModel,
+                targetInitLabel,
                 fallbackXml,
-                Path.Combine(tempWorkDir, "rawprogram4.xml"),
+                Path.Combine(tempWorkDir, "rawprogram_root.xml"),
                 targetInitBootName,
                 targetEfispName,
                 imgInfo.Length,
@@ -1020,7 +1297,16 @@ internal static class CoreEngine
                 return false;
             }
 
-            string args = $"--port=\\\\.\\{comPort} --search_path=\"{tempWorkDir}\" --sendxml=rawprogram4.xml --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
+            if (!RunSahara(pkg, comPort, log))
+            {
+                return false;
+            }
+
+            onProgress?.Invoke(20);
+            string sourceDesc = useCustomImg ? $"修补/自定义镜像 ({imgInfo.Name})" : $"内置镜像 ({imgInfo.Name})";
+            log?.Invoke($"[2/2] 正在写入 {targetInitLabel} [{sourceDesc}] + efisp ({targetEfispName})...");
+
+            string args = $"--port=\\\\.\\{comPort} --search_path=\"{tempWorkDir}\" --sendxml=rawprogram_root.xml --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
             bool sawFinished = false;
 
             int rc = RunStreamingProcess(pkg.FhLoaderPath, args, tempWorkDir, line =>
@@ -1064,16 +1350,280 @@ internal static class CoreEngine
         }
     }
 
+    public static bool FlashStockInitBootOnly(
+        OfficialPackageInfo? pkg,
+        string targetModel,
+        string comPort,
+        string? slotSuffix,
+        Action<int>? onProgress,
+        Action<string>? log)
+    {
+        if (pkg == null || !pkg.IsValid)
+        {
+            log?.Invoke("[错误] 未找到有效的系统固件包。");
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(pkg.DetectedModel)
+            && !string.Equals(pkg.DetectedModel, targetModel, StringComparison.OrdinalIgnoreCase))
+        {
+            log?.Invoke($"[拦截] 系统包识别机型 ({pkg.DetectedModel}) 与目标机型 ({targetModel}) 不一致，禁止刷回！");
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(pkg.InitBootImgPath) || !File.Exists(pkg.InitBootImgPath))
+        {
+            log?.Invoke("[错误] 当前系统包 image 目录中未找到原厂 init_boot.img。");
+            return false;
+        }
+
+        FileInfo imgInfo = new(pkg.InitBootImgPath);
+        string targetInitLabel = string.Equals(slotSuffix, "_b", StringComparison.OrdinalIgnoreCase)
+            ? "init_boot_b"
+            : "init_boot_a";
+
+        string tempWorkDir = Path.Combine(Path.GetTempPath(), "Y700FlashTool_Stock_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempWorkDir);
+        try
+        {
+            string stockName = "init_boot_stock.img";
+            File.Copy(pkg.InitBootImgPath, Path.Combine(tempWorkDir, stockName), overwrite: true);
+
+            string? fallbackXml = string.Equals(targetInitLabel, "init_boot_a", StringComparison.OrdinalIgnoreCase)
+                ? Config.ResolveModelRawProgramXmlFallback(targetModel)
+                : null;
+
+            if (!BuildMinimalRootRawProgramXml(
+                pkg,
+                targetModel,
+                targetInitLabel,
+                fallbackXml,
+                Path.Combine(tempWorkDir, "rawprogram_stock.xml"),
+                stockName,
+                null,
+                imgInfo.Length,
+                log))
+            {
+                return false;
+            }
+
+            if (!RunSahara(pkg, comPort, log))
+            {
+                return false;
+            }
+
+            onProgress?.Invoke(25);
+            log?.Invoke($"[2/2] 正在刷回官包原厂 {targetInitLabel}（{imgInfo.Name}）...");
+            string args = $"--port=\\\\.\\{comPort} --search_path=\"{tempWorkDir}\" --sendxml=rawprogram_stock.xml --memoryname=ufs --showpercentagecomplete --zlpawarehost=1 --noprompt --reset";
+            bool sawFinished = false;
+
+            int rc = RunStreamingProcess(pkg.FhLoaderPath, args, tempWorkDir, line =>
+            {
+                if (line.IndexOf("All Finished Successfully", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    sawFinished = true;
+                }
+                Match m = Regex.Match(line, @"(\d+(?:\.\d+)?)%");
+                if (m.Success && double.TryParse(m.Groups[1].Value, out double rawPct))
+                {
+                    onProgress?.Invoke(Math.Min(99, Math.Max(25, 25 + (int)(rawPct * 0.74))));
+                }
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    log?.Invoke("[fh_loader] " + line);
+                }
+            });
+
+            if (rc != 0 || !sawFinished)
+            {
+                log?.Invoke($"[失败] 刷回原厂 {targetInitLabel} 失败（rc={rc}）。");
+                return false;
+            }
+
+            onProgress?.Invoke(100);
+            return true;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempWorkDir)) Directory.Delete(tempWorkDir, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public static async Task<AutoPatchResult> AutoPatchInitBootAsync(
+        OfficialPackageInfo? pkg,
+        string targetModel,
+        string? preferredKmi,
+        string? adbKernelRelease,
+        bool useChinaMirror,
+        Action<int>? onProgress,
+        Action<string>? onStatus,
+        Action<string>? log,
+        CancellationToken ct = default)
+    {
+        if (pkg == null || !pkg.IsValid)
+        {
+            return new AutoPatchResult { Success = false, Message = "请先在第 1 步准备好官方 9008 系统包。" };
+        }
+
+        if (!string.IsNullOrEmpty(pkg.DetectedModel)
+            && !string.Equals(pkg.DetectedModel, targetModel, StringComparison.OrdinalIgnoreCase))
+        {
+            return new AutoPatchResult
+            {
+                Success = false,
+                Message = $"当前选择机型为 {targetModel}，但导入的系统包识别为 {pkg.DetectedModel}，已拦截跨机型修补。"
+            };
+        }
+
+        if (string.IsNullOrEmpty(pkg.InitBootImgPath) || !File.Exists(pkg.InitBootImgPath))
+        {
+            return new AutoPatchResult
+            {
+                Success = false,
+                Message = $"系统包目录 {pkg.ImageDir} 中未找到 init_boot.img / init_boot_a.img。"
+            };
+        }
+
+        string? resolvedKmi = null;
+        string kmiOrigin = string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(preferredKmi)
+            && !string.Equals(preferredKmi, "AUTO", StringComparison.OrdinalIgnoreCase))
+        {
+            resolvedKmi = preferredKmi.Trim();
+            kmiOrigin = "手动选择";
+        }
+        else if (!string.IsNullOrWhiteSpace(adbKernelRelease))
+        {
+            resolvedKmi = ParseKmiFromKernelString(adbKernelRelease);
+            if (!string.IsNullOrEmpty(resolvedKmi)) kmiOrigin = "ADB 设备内核";
+        }
+
+        if (string.IsNullOrEmpty(resolvedKmi) && !string.IsNullOrEmpty(pkg.DetectedKmi))
+        {
+            resolvedKmi = pkg.DetectedKmi;
+            kmiOrigin = "官包 boot.img 解析";
+        }
+
+        if (string.IsNullOrEmpty(resolvedKmi) && !string.IsNullOrEmpty(pkg.BootImgPath))
+        {
+            onStatus?.Invoke("正在从官包 boot.img 自动分析内核 KMI 版本...");
+            resolvedKmi = TryDetectKmiFromBootImage(pkg.BootImgPath);
+            if (!string.IsNullOrEmpty(resolvedKmi))
+            {
+                pkg.DetectedKmi = resolvedKmi;
+                kmiOrigin = "官包 boot.img 解析";
+            }
+        }
+
+        if (string.IsNullOrEmpty(resolvedKmi))
+        {
+            resolvedKmi = Config.GetProfile(targetModel).DefaultKmi;
+            kmiOrigin = $"{targetModel} 默认基线";
+        }
+
+        log?.Invoke($"[自动修补] 目标机型={targetModel}, 源镜像={pkg.InitBootImgPath}, KMI={resolvedKmi}（来源：{kmiOrigin}）");
+        onProgress?.Invoke(10);
+
+        onStatus?.Invoke("正在检查/准备 ksud.exe 与 ksuinit-aarch64 ...");
+        (bool ksudOk, string ksudMsg) = await EnvironmentManager.EnsureKsudToolchainAsync(
+            useChinaMirror,
+            (pct, _, _) => onProgress?.Invoke(10 + (int)(pct * 0.25)),
+            onStatus,
+            log,
+            ct);
+        if (!ksudOk)
+        {
+            return new AutoPatchResult { Success = false, Message = ksudMsg };
+        }
+
+        onProgress?.Invoke(35);
+        onStatus?.Invoke($"正在检查/下载 {resolvedKmi} LKM 内核模块...");
+        (bool lkmOk, string lkmPath, string lkmMsg) = await EnvironmentManager.EnsureLkmModuleAsync(
+            resolvedKmi,
+            useChinaMirror,
+            (pct, _, _) => onProgress?.Invoke(35 + (int)(pct * 0.35)),
+            onStatus,
+            log,
+            ct);
+        if (!lkmOk)
+        {
+            return new AutoPatchResult { Success = false, Message = lkmMsg };
+        }
+
+        onProgress?.Invoke(75);
+        onStatus?.Invoke($"正在调用 ksud 修补 init_boot ({resolvedKmi})...");
+
+        Directory.CreateDirectory(Config.PatchedCacheDir);
+        string safePkgName = Regex.Replace(pkg.PackageName, @"[^\w\.-]+", "_").Trim('_');
+        if (string.IsNullOrEmpty(safePkgName)) safePkgName = "stock";
+        if (safePkgName.Length > 40) safePkgName = safePkgName[..40];
+        string outFileName = $"{targetModel}_{safePkgName}_{resolvedKmi}_ksu.img";
+        string outFilePath = Path.Combine(Config.PatchedCacheDir, outFileName);
+        try { if (File.Exists(outFilePath)) File.Delete(outFilePath); } catch { }
+
+        string ksudArgs = $"boot-patch --boot \"{pkg.InitBootImgPath}\" --module \"{lkmPath}\" --init \"{Config.UserKsuInitPath}\" --kmi {resolvedKmi} --out \"{Config.PatchedCacheDir}\" --out-name \"{outFileName}\"";
+        int rc = await Task.Run(() => RunStreamingProcess(Config.UserKsudPath, ksudArgs, Config.PatchedCacheDir, line =>
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                log?.Invoke("[ksud] " + line);
+            }
+        }), ct);
+
+        if (rc != 0 || !File.Exists(outFilePath))
+        {
+            return new AutoPatchResult
+            {
+                Success = false,
+                Kmi = resolvedKmi,
+                SourceInitBootPath = pkg.InitBootImgPath,
+                Message = $"ksud 修补失败（rc={rc}），请展开底部详细日志查看输出。"
+            };
+        }
+
+        FileInfo patchedInfo = new(outFilePath);
+        if (patchedInfo.Length <= 0)
+        {
+            return new AutoPatchResult
+            {
+                Success = false,
+                Kmi = resolvedKmi,
+                SourceInitBootPath = pkg.InitBootImgPath,
+                Message = "ksud 输出镜像为空文件。"
+            };
+        }
+
+        onProgress?.Invoke(100);
+        log?.Invoke($"[自动修补成功] 输出：{outFilePath}（{patchedInfo.Length / 1024} KB, KMI={resolvedKmi}）");
+        return new AutoPatchResult
+        {
+            Success = true,
+            PatchedImgPath = outFilePath,
+            Kmi = resolvedKmi,
+            SourceInitBootPath = pkg.InitBootImgPath,
+            Message = $"自动修补成功！KMI={resolvedKmi}（{kmiOrigin}），大小 {patchedInfo.Length / 1024} KB。"
+        };
+    }
+
     private static bool BuildMinimalRootRawProgramXml(
-        string primaryXmlPath,
-        string fallbackXmlPath,
+        OfficialPackageInfo pkg,
+        string targetModel,
+        string targetInitLabel,
+        string? fallbackXmlPath,
         string outputXmlPath,
         string initBootFileName,
-        string efispFileName,
+        string? efispFileName,
         long initBootBytes,
         Action<string>? log)
     {
-        XElement? FindProgramNode(string xmlPath, string label)
+        XElement? FindProgramNodeInXml(string xmlPath, string label)
         {
             if (!File.Exists(xmlPath)) return null;
             XDocument doc = XDocument.Load(xmlPath);
@@ -1081,15 +1631,74 @@ internal static class CoreEngine
                 .FirstOrDefault(el => string.Equals((string?)el.Attribute("label"), label, StringComparison.OrdinalIgnoreCase));
         }
 
+        XElement? FindProgramNodeAcrossPackage(string label, out string sourceFile)
+        {
+            List<string> xmlCandidates = new();
+            foreach (string raw in pkg.RawProgramXmls)
+            {
+                string full = Path.Combine(pkg.ImageDir, raw);
+                if (!xmlCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                {
+                    xmlCandidates.Add(full);
+                }
+            }
+            try
+            {
+                foreach (string full in Directory.GetFiles(pkg.ImageDir, "rawprogram*.xml").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!xmlCandidates.Contains(full, StringComparer.OrdinalIgnoreCase))
+                    {
+                        xmlCandidates.Add(full);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            foreach (string xml in xmlCandidates)
+            {
+                XElement? found = FindProgramNodeInXml(xml, label);
+                if (found != null)
+                {
+                    sourceFile = Path.GetFileName(xml);
+                    return found;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(fallbackXmlPath) && File.Exists(fallbackXmlPath))
+            {
+                XElement? found = FindProgramNodeInXml(fallbackXmlPath, label);
+                if (found != null)
+                {
+                    sourceFile = "内置兜底(" + Path.GetFileName(fallbackXmlPath) + ")";
+                    return found;
+                }
+            }
+
+            sourceFile = string.Empty;
+            return null;
+        }
+
         try
         {
-            XElement? initNode = FindProgramNode(primaryXmlPath, "init_boot_a") ?? FindProgramNode(fallbackXmlPath, "init_boot_a");
-            XElement? efispNode = FindProgramNode(primaryXmlPath, "efisp") ?? FindProgramNode(fallbackXmlPath, "efisp");
-
-            if (initNode == null || efispNode == null)
+            XElement? initNode = FindProgramNodeAcrossPackage(targetInitLabel, out string initXmlSrc);
+            if (initNode == null)
             {
-                log?.Invoke("[错误] rawprogram4.xml 中未找到 init_boot_a 或 efisp 分区定义。");
+                log?.Invoke($"[错误] 在 {targetModel} 固件包的所有 rawprogram*.xml 中均未找到 {targetInitLabel} 分区定义（已禁止跨机型扇区回退）。");
                 return false;
+            }
+
+            XElement? efispNode = null;
+            string efispXmlSrc = string.Empty;
+            if (!string.IsNullOrWhiteSpace(efispFileName))
+            {
+                efispNode = FindProgramNodeAcrossPackage("efisp", out efispXmlSrc);
+                if (efispNode == null)
+                {
+                    log?.Invoke($"[错误] 在 {targetModel} 固件包的所有 rawprogram*.xml 中均未找到 efisp 分区定义。");
+                    return false;
+                }
             }
 
             long sectorSize = long.TryParse((string?)initNode.Attribute("SECTOR_SIZE_IN_BYTES"), out long ss) ? ss : 4096;
@@ -1097,32 +1706,50 @@ internal static class CoreEngine
             long maxBytes = sectorSize * numSectors;
             if (initBootBytes > maxBytes)
             {
-                log?.Invoke($"[错误] 所选镜像（{initBootBytes} B）超过目标 init_boot_a 分区容量（{maxBytes} B）。");
+                log?.Invoke($"[错误] 所选镜像（{initBootBytes} B）超过目标 {targetInitLabel} 分区容量（{maxBytes} B）。");
                 return false;
             }
 
             XElement initCopy = new(initNode);
             initCopy.SetAttributeValue("filename", initBootFileName);
-            XElement efispCopy = new(efispNode);
-            efispCopy.SetAttributeValue("filename", efispFileName);
+            initCopy.SetAttributeValue("file_sector_offset", "0");
+            initCopy.SetAttributeValue("sparse", "false");
+            log?.Invoke($"[分区映射] {targetInitLabel}: LUN={initCopy.Attribute("physical_partition_number")?.Value}, start_sector={initCopy.Attribute("start_sector")?.Value}, sectors={numSectors}, 来源={initXmlSrc}");
+
+            List<XElement> nodes = new() { initCopy };
+            if (efispNode != null && !string.IsNullOrWhiteSpace(efispFileName))
+            {
+                XElement efispCopy = new(efispNode);
+                efispCopy.SetAttributeValue("filename", efispFileName);
+                efispCopy.SetAttributeValue("file_sector_offset", "0");
+                efispCopy.SetAttributeValue("sparse", "false");
+                log?.Invoke($"[分区映射] efisp: LUN={efispCopy.Attribute("physical_partition_number")?.Value}, start_sector={efispCopy.Attribute("start_sector")?.Value}, sectors={efispCopy.Attribute("num_partition_sectors")?.Value}, 来源={efispXmlSrc}");
+                nodes.Add(efispCopy);
+            }
 
             XDocument outDoc = new(
                 new XDeclaration("1.0", "utf-8", null),
-                new XElement("data", initCopy, efispCopy));
+                new XElement("data", nodes));
             outDoc.Save(outputXmlPath);
             return true;
         }
         catch (Exception ex)
         {
-            log?.Invoke("[错误] 解析 rawprogram4.xml 失败：" + ex.Message);
+            log?.Invoke("[错误] 解析 rawprogram XML 失败：" + ex.Message);
             return false;
         }
     }
 
     private static bool RunSahara(OfficialPackageInfo pkg, string comPort, Action<string>? log)
     {
-        log?.Invoke($"[1/2] Sahara 引导中（{comPort}）...");
-        string args = $"-p \\\\.\\{comPort} -s 36:multi_image_qti.mbn -s 37:multi_image.mbn -s 21:xbl_sc.elf -s 60:signed_firmware_soc_view.elf -s 59:sequencer_ram.elf -s 61:tme_config.elf -s 13:prog_firehose_ddr.elf -s 38:xbl_config_devprg.elf -b .\\";
+        if (string.IsNullOrWhiteSpace(pkg.SaharaArgs))
+        {
+            log?.Invoke("[失败] 当前系统包未解析出有效的 QSaharaServer 引导参数，请确认官包完整性。");
+            return false;
+        }
+
+        log?.Invoke($"[1/2] Sahara 引导中（{comPort} · 来源：{pkg.SaharaSource}）...");
+        string args = $"-p \\\\.\\{comPort} {pkg.SaharaArgs} -b .\\";
 
         int rc = RunStreamingProcess(pkg.SaharaPath, args, pkg.ImageDir, line =>
         {
@@ -1134,7 +1761,7 @@ internal static class CoreEngine
 
         if (rc != 0)
         {
-            log?.Invoke($"[失败] Sahara 引导失败（rc={rc}），请确认平板处于 9008 模式且端口号正确。");
+            log?.Invoke($"[失败] Sahara 引导失败（rc={rc}），请确认平板处于 9008 模式、端口号正确且系统包与当前机型匹配。");
             return false;
         }
         return true;

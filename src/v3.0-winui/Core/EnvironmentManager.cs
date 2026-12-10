@@ -13,6 +13,7 @@ internal enum EnvComponentId
     SevenZr,
     Ndm,
     KsuApk,
+    Ksud,
     Violet
 }
 
@@ -57,6 +58,8 @@ internal static class EnvironmentManager
             EnvComponentId.KsuApk => Config.GetLatestCachedKsuApkPath() != null
                 || File.Exists(Config.KsuBackupApkPath)
                 || File.Exists(Config.KsuApkPath),
+            EnvComponentId.Ksud => File.Exists(Config.UserKsudPath)
+                && File.Exists(Config.UserKsuInitPath),
             EnvComponentId.Violet => File.Exists(Config.VioletToolPath),
             _ => false
         };
@@ -71,6 +74,7 @@ internal static class EnvironmentManager
             EnvComponentId.Ndm => File.Exists(Config.NdmPath) ? Config.NdmPath : string.Empty,
             EnvComponentId.KsuApk => Config.GetLatestCachedKsuApkPath()
                 ?? (File.Exists(Config.KsuBackupApkPath) ? Config.KsuBackupApkPath : (File.Exists(Config.KsuApkPath) ? Config.KsuApkPath : string.Empty)),
+            EnvComponentId.Ksud => File.Exists(Config.UserKsudPath) ? Config.UserKsudPath : string.Empty,
             EnvComponentId.Violet => File.Exists(Config.VioletToolPath) ? Config.VioletToolPath : string.Empty,
             _ => string.Empty
         };
@@ -126,6 +130,17 @@ internal static class EnvironmentManager
             },
             new()
             {
+                Id = EnvComponentId.Ksud,
+                Title = "KernelSU PC 修补引擎 (ksud.exe + ksuinit)",
+                Description = "用于从四代/五代任意版本官包自动提取 init_boot 并修补生成匹配版本的 Root 镜像。",
+                SourceHint = "GitHub 官方 (tiann/KernelSU)",
+                SizeHint = "约 8.6 MB",
+                IsRequired = false,
+                IsInstalled = IsComponentInstalled(EnvComponentId.Ksud),
+                InstalledPath = GetInstalledPath(EnvComponentId.Ksud)
+            },
+            new()
+            {
                 Id = EnvComponentId.Violet,
                 Title = "紫罗兰工具箱 (装 9008 驱动 / 辅助)",
                 Description = "电脑未装高通 9008 驱动时使用，按需从作者 GitHub 开源发布页获取最新版。",
@@ -170,6 +185,7 @@ internal static class EnvironmentManager
                 log,
                 ct),
             EnvComponentId.KsuApk => await DownloadKsuApkAsync(useChinaMirror, onProgress, onStatus, log, ct),
+            EnvComponentId.Ksud => await DownloadKsudToolchainAsync(useChinaMirror, onProgress, onStatus, log, ct),
             EnvComponentId.Violet => await DownloadVioletAsync(useChinaMirror, onProgress, onStatus, log, ct),
             _ => (false, "未知组件")
         };
@@ -290,6 +306,142 @@ internal static class EnvironmentManager
             : (false, $"KernelSU 下载失败：{err}");
     }
 
+    public static async Task<(bool Success, string Message)> EnsureKsudToolchainAsync(
+        bool useChinaMirror,
+        Action<int, long, long?>? onProgress,
+        Action<string>? onStatus,
+        Action<string>? log,
+        CancellationToken ct)
+    {
+        if (IsComponentInstalled(EnvComponentId.Ksud))
+        {
+            return (true, "ksud 修补引擎已就绪");
+        }
+        return await DownloadKsudToolchainAsync(useChinaMirror, onProgress, onStatus, log, ct);
+    }
+
+    public static async Task<(bool Success, string Message)> DownloadKsudToolchainAsync(
+        bool useChinaMirror,
+        Action<int, long, long?>? onProgress,
+        Action<string>? onStatus,
+        Action<string>? log,
+        CancellationToken ct)
+    {
+        Directory.CreateDirectory(Config.UserKsudDir);
+
+        onStatus?.Invoke("正在解析 GitHub 官方 KernelSU ksud.exe 最新版...");
+        (string tag, string ksudName, string ksudUrl) = await ResolveLatestGitHubAssetByPredicateAsync(
+            Config.KernelSuReleasesLatestPage,
+            Config.KernelSuReleasesLatestApi,
+            name => name.Equals("ksud-x86_64-pc-windows-gnu.exe", StringComparison.OrdinalIgnoreCase)
+                || (name.Contains("ksud", StringComparison.OrdinalIgnoreCase)
+                    && name.Contains("windows", StringComparison.OrdinalIgnoreCase)
+                    && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)),
+            Config.KernelSuFallbackTag,
+            "ksud-x86_64-pc-windows-gnu.exe",
+            Config.KernelSuFallbackKsudUrl,
+            useChinaMirror,
+            log,
+            ct);
+
+        onStatus?.Invoke($"正在下载 ksud ({tag}: {ksudName})...");
+        List<string> ksudUrls = Config.BuildGitHubDownloadCandidates(ksudUrl, useChinaMirror);
+        (bool ksudOk, string ksudErr) = await DownloadWithFallbackAsync(
+            ksudUrls,
+            Config.UserKsudPath,
+            requirePeHeader: true,
+            minBytes: 1_000_000,
+            (pct, read, total) => onProgress?.Invoke((int)(pct * 0.85), read, total),
+            log,
+            ct);
+
+        if (!ksudOk)
+        {
+            return (false, $"ksud.exe 下载失败：{ksudErr}");
+        }
+
+        onStatus?.Invoke($"正在解析并下载 ksuinit-aarch64 ({tag})...");
+        (_, _, string initUrl) = await ResolveLatestGitHubAssetByPredicateAsync(
+            Config.KernelSuReleasesLatestPage,
+            Config.KernelSuReleasesLatestApi,
+            name => name.Equals("ksuinit-aarch64", StringComparison.OrdinalIgnoreCase),
+            Config.KernelSuFallbackTag,
+            "ksuinit-aarch64",
+            Config.KernelSuFallbackKsuInitUrl,
+            useChinaMirror,
+            log,
+            ct);
+
+        List<string> initUrls = Config.BuildGitHubDownloadCandidates(initUrl, useChinaMirror);
+        (bool initOk, string initErr) = await DownloadWithFallbackAsync(
+            initUrls,
+            Config.UserKsuInitPath,
+            requirePeHeader: false,
+            minBytes: 100_000,
+            (pct, read, total) => onProgress?.Invoke(85 + (int)(pct * 0.15), read, total),
+            log,
+            ct);
+
+        if (!initOk)
+        {
+            return (false, $"ksuinit-aarch64 下载失败：{initErr}");
+        }
+
+        onProgress?.Invoke(100, new FileInfo(Config.UserKsudPath).Length, null);
+        return (true, $"已就绪 ({tag})");
+    }
+
+    public static async Task<(bool Success, string LocalPath, string Message)> EnsureLkmModuleAsync(
+        string kmi,
+        bool useChinaMirror,
+        Action<int, long, long?>? onProgress,
+        Action<string>? onStatus,
+        Action<string>? log,
+        CancellationToken ct)
+    {
+        string cleanKmi = kmi.Trim();
+        if (string.IsNullOrEmpty(cleanKmi))
+        {
+            return (false, string.Empty, "未指定有效的内核 KMI 版本。");
+        }
+
+        Directory.CreateDirectory(Config.UserKsudDir);
+        string expectedFileName = $"lkm-aarch64-{cleanKmi}_kernelsu.ko";
+        string destPath = Path.Combine(Config.UserKsudDir, expectedFileName);
+        if (File.Exists(destPath) && new FileInfo(destPath).Length > 50_000)
+        {
+            log?.Invoke($"[修补引擎] 命中本地 LKM 缓存：{destPath}");
+            return (true, destPath, $"已缓存 ({expectedFileName})");
+        }
+
+        onStatus?.Invoke($"正在解析 {cleanKmi} 对应的 KernelSU LKM 模块...");
+        (string tag, string assetName, string assetUrl) = await ResolveLatestGitHubAssetByPredicateAsync(
+            Config.KernelSuReleasesLatestPage,
+            Config.KernelSuReleasesLatestApi,
+            name => name.Equals(expectedFileName, StringComparison.OrdinalIgnoreCase),
+            Config.KernelSuFallbackTag,
+            expectedFileName,
+            Config.GetKernelSuFallbackLkmUrl(cleanKmi),
+            useChinaMirror,
+            log,
+            ct);
+
+        onStatus?.Invoke($"正在下载 {assetName} ({tag})...");
+        List<string> urls = Config.BuildGitHubDownloadCandidates(assetUrl, useChinaMirror);
+        (bool ok, string err) = await DownloadWithFallbackAsync(
+            urls,
+            destPath,
+            requirePeHeader: false,
+            minBytes: 50_000,
+            onProgress,
+            log,
+            ct);
+
+        return ok
+            ? (true, destPath, $"已下载 ({tag}: {assetName})")
+            : (false, string.Empty, $"下载 LKM 模块 ({expectedFileName}) 失败：{err}");
+    }
+
     private static async Task<(bool Success, string Message)> DownloadVioletAsync(
         bool useChinaMirror,
         Action<int, long, long?>? onProgress,
@@ -367,10 +519,33 @@ internal static class EnvironmentManager
             CancellationToken.None).GetAwaiter().GetResult();
     }
 
-    private static async Task<(string Tag, string FileName, string DownloadUrl)> ResolveLatestGitHubAssetAsync(
+    private static Task<(string Tag, string FileName, string DownloadUrl)> ResolveLatestGitHubAssetAsync(
         string latestPageUrl,
         string latestApiUrl,
         string assetExt,
+        string fallbackTag,
+        string fallbackFileName,
+        string fallbackUrl,
+        bool useChinaMirror,
+        Action<string>? log,
+        CancellationToken ct)
+    {
+        return ResolveLatestGitHubAssetByPredicateAsync(
+            latestPageUrl,
+            latestApiUrl,
+            name => name.EndsWith(assetExt, StringComparison.OrdinalIgnoreCase),
+            fallbackTag,
+            fallbackFileName,
+            fallbackUrl,
+            useChinaMirror,
+            log,
+            ct);
+    }
+
+    private static async Task<(string Tag, string FileName, string DownloadUrl)> ResolveLatestGitHubAssetByPredicateAsync(
+        string latestPageUrl,
+        string latestApiUrl,
+        Func<string, bool> namePredicate,
         string fallbackTag,
         string fallbackFileName,
         string fallbackUrl,
@@ -392,9 +567,8 @@ internal static class EnvironmentManager
                     try
                     {
                         string html = await ProbeClient.GetStringAsync(pageUrl, ct);
-                        string escapedExt = Regex.Escape(assetExt);
-                        Match m = Regex.Match(html, $@"href=""([^""]*/releases/download/[^""]+{escapedExt})""", RegexOptions.IgnoreCase);
-                        if (m.Success)
+                        MatchCollection matches = Regex.Matches(html, @"href=""([^""]*/releases/download/[^""]+)""", RegexOptions.IgnoreCase);
+                        foreach (Match m in matches)
                         {
                             string href = WebUtility.HtmlDecode(m.Groups[1].Value);
                             string fullUrl = href.StartsWith("http", StringComparison.OrdinalIgnoreCase)
@@ -404,8 +578,11 @@ internal static class EnvironmentManager
                             int ghIdx = fullUrl.IndexOf("https://github.com/", StringComparison.OrdinalIgnoreCase);
                             if (ghIdx > 0) fullUrl = fullUrl[ghIdx..];
                             string fileName = Path.GetFileName(new Uri(fullUrl).AbsolutePath);
-                            log?.Invoke($"[环境解析] {tag} -> {fileName}");
-                            return (tag, fileName, fullUrl);
+                            if (namePredicate(fileName))
+                            {
+                                log?.Invoke($"[环境解析] {tag} -> {fileName}");
+                                return (tag, fileName, fullUrl);
+                            }
                         }
                     }
                     catch
@@ -432,7 +609,7 @@ internal static class EnvironmentManager
                         {
                             string name = asset.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
                             string url = asset.TryGetProperty("browser_download_url", out JsonElement uEl) ? (uEl.GetString() ?? string.Empty) : string.Empty;
-                            if (name.EndsWith(assetExt, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(url))
+                            if (namePredicate(name) && !string.IsNullOrEmpty(url))
                             {
                                 log?.Invoke($"[环境解析] API {apiTag} -> {name}");
                                 return (apiTag, name, url);

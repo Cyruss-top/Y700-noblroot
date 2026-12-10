@@ -6,8 +6,8 @@ namespace Y700FlashTool;
 internal static class Config
 {
     // === 品牌与版本配置（如需二次修改，直接调整以下常量） ===
-    public const string AppTitle = "Y700 五代免解BL 一键刷机工具";
-    public const string Version = "1.0.2";
+    public const string AppTitle = "菠萝工具箱";
+    public const string Version = "1.0.3";
     public const string Author = "菠萝味的鱼Z";
     public const string Slogan = "真正的一键自动化刷机Root工具";
     public const string Copyright = "Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved";
@@ -28,7 +28,19 @@ internal static class Config
     public const string KernelSuFallbackTag = "v3.3.1";
     public const string KernelSuFallbackApkName = "KernelSU_v3.3.1_32680-release.apk";
     public const string KernelSuFallbackApkUrl = "https://github.com/tiann/KernelSU/releases/download/v3.3.1/KernelSU_v3.3.1_32680-release.apk";
+    public const string KernelSuFallbackKsudUrl = "https://github.com/tiann/KernelSU/releases/download/v3.3.1/ksud-x86_64-pc-windows-gnu.exe";
+    public const string KernelSuFallbackKsuInitUrl = "https://github.com/tiann/KernelSU/releases/download/v3.3.1/ksuinit-aarch64";
     public const long MaxInitBootBytes = 8L * 1024 * 1024;
+
+    public static readonly string[] SupportedKmiOptions =
+    {
+        "AUTO",
+        "android16-6.12",
+        "android15-6.6",
+        "android14-6.1",
+        "android14-5.15",
+        "android17-6.18"
+    };
 
     // === 运行环境组件下载配置（V1.0.2 极简纯净版按需下载） ===
     public const string AdbPlatformToolsUrl = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
@@ -51,6 +63,68 @@ internal static class Config
     public const string ExpectedVersion = "ZUXOS_2.0.12.088_260610_PRC";
     public const string ExpectedKernel = "6.12.30-android16-5-g1750f757fabe-ab13938768-4k";
 
+    public static readonly IReadOnlyDictionary<string, DeviceProfile> DeviceProfiles =
+        new Dictionary<string, DeviceProfile>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["TB323FU"] = new DeviceProfile
+            {
+                ModelId = "TB323FU",
+                DisplayName = "联想拯救者 Y700 五代 (TB323FU)",
+                ShortName = "Y700 五代 (TB323FU)",
+                DefaultKmi = "android16-6.12",
+                HasRecommendedPackage = true,
+                RecommendedVersion = "2.0.12.088",
+                DownloadUrlRaw = DownloadUrlRaw,
+                DownloadUrlEncoded = DownloadUrlEncoded,
+                ArchiveName = ArchiveName,
+                ExpectedArchiveSize = ExpectedArchiveSize,
+                DefaultKsuImgName = "y7005ksu.img",
+                FallbackSaharaArgs = "-s 36:multi_image_qti.mbn -s 37:multi_image.mbn -s 21:xbl_sc.elf -s 60:signed_firmware_soc_view.elf -s 59:sequencer_ram.elf -s 61:tme_config.elf -s 13:prog_firehose_ddr.elf -s 38:xbl_config_devprg.elf",
+                PackageKeywords = new[] { "TB323", "baldur", "yili", "ZUXOS_2.0" }
+            },
+            ["TB322FC"] = new DeviceProfile
+            {
+                ModelId = "TB322FC",
+                DisplayName = "联想拯救者 Y700 四代 (TB322FC)",
+                ShortName = "Y700 四代 (TB322FC)",
+                DefaultKmi = "android15-6.6",
+                HasRecommendedPackage = false,
+                RecommendedVersion = string.Empty,
+                DownloadUrlRaw = string.Empty,
+                DownloadUrlEncoded = string.Empty,
+                ArchiveName = string.Empty,
+                ExpectedArchiveSize = 0,
+                DefaultKsuImgName = null,
+                FallbackSaharaArgs = string.Empty,
+                PackageKeywords = new[] { "TB322" }
+            }
+        };
+
+    public static readonly DeviceProfile[] SupportedProfiles =
+    {
+        DeviceProfiles["TB323FU"],
+        DeviceProfiles["TB322FC"]
+    };
+
+    public static DeviceProfile GetProfile(string? model)
+    {
+        if (!string.IsNullOrWhiteSpace(model) && DeviceProfiles.TryGetValue(model.Trim(), out DeviceProfile? profile))
+        {
+            return profile;
+        }
+        return DeviceProfiles["TB323FU"];
+    }
+
+    public static bool IsSupportedModel(string? model)
+    {
+        return !string.IsNullOrWhiteSpace(model) && DeviceProfiles.ContainsKey(model.Trim());
+    }
+
+    public static string GetKernelSuFallbackLkmUrl(string kmi)
+    {
+        return $"https://github.com/tiann/KernelSU/releases/download/{KernelSuFallbackTag}/lkm-aarch64-{kmi}_kernelsu.ko";
+    }
+
     private static readonly Lazy<string> _kitDir = new(ResolveKitDir);
 
     public static string KitDir => _kitDir.Value;
@@ -68,6 +142,10 @@ internal static class Config
     public static string UserNdmPath => Path.Combine(UserToolsDir, "ndm", "NeatDM.exe");
     public static string UserSevenZrPath => Path.Combine(UserToolsDir, "7zr.exe");
     public static string UserVioletToolPath => Path.Combine(UserToolsDir, "VioletToolBox.exe");
+    public static string UserKsudDir => Path.Combine(UserToolsDir, "ksud");
+    public static string UserKsudPath => Path.Combine(UserKsudDir, "ksud.exe");
+    public static string UserKsuInitPath => Path.Combine(UserKsudDir, "ksuinit-aarch64");
+    public static string PatchedCacheDir => Path.Combine(CacheDir, "patched_boot");
 
     public static string LegacyAdbPath => Path.Combine(ToolsDir, "adb", "adb.exe");
     public static string LegacyNdmPath => Path.Combine(ToolsDir, "ndm", "NeatDM.exe");
@@ -157,14 +235,90 @@ internal static class Config
 
     private static bool HasKitMarker(string dir)
     {
-        return File.Exists(Path.Combine(dir, "02_root_files", "y7005ksu.img"));
+        string rootFiles = Path.Combine(dir, "02_root_files");
+        return File.Exists(Path.Combine(rootFiles, "efisp_generic_nolog_nosn(1).efi"))
+            || File.Exists(Path.Combine(rootFiles, "y7005ksu.img"));
     }
 
-    public static bool HasRequiredRootFiles()
+    public static string? ResolveEfispPath(string? model)
     {
-        return File.Exists(Path.Combine(RootFilesDir, "y7005ksu.img"))
-            && File.Exists(Path.Combine(RootFilesDir, "efisp_generic_nolog_nosn(1).efi"))
-            && File.Exists(Path.Combine(RootFilesDir, "rawprogram4.xml"));
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            string modelDir = Path.Combine(RootFilesDir, model.Trim());
+            if (Directory.Exists(modelDir))
+            {
+                try
+                {
+                    string? modelEfi = Directory.GetFiles(modelDir, "*.efi")
+                        .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                    if (!string.IsNullOrEmpty(modelEfi))
+                    {
+                        return modelEfi;
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        string genericEfi = Path.Combine(RootFilesDir, "efisp_generic_nolog_nosn(1).efi");
+        if (File.Exists(genericEfi))
+        {
+            return genericEfi;
+        }
+
+        try
+        {
+            if (Directory.Exists(RootFilesDir))
+            {
+                return Directory.GetFiles(RootFilesDir, "*.efi")
+                    .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault();
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    public static string? ResolveDefaultKsuImgPath(string? model)
+    {
+        DeviceProfile profile = GetProfile(model);
+        if (string.IsNullOrWhiteSpace(profile.DefaultKsuImgName))
+        {
+            return null;
+        }
+
+        string modelSpecific = Path.Combine(RootFilesDir, profile.ModelId, profile.DefaultKsuImgName);
+        if (File.Exists(modelSpecific))
+        {
+            return modelSpecific;
+        }
+
+        string rootLevel = Path.Combine(RootFilesDir, profile.DefaultKsuImgName);
+        return File.Exists(rootLevel) ? rootLevel : null;
+    }
+
+    public static string? ResolveModelRawProgramXmlFallback(string? model)
+    {
+        DeviceProfile profile = GetProfile(model);
+        if (!string.Equals(profile.ModelId, "TB323FU", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string path = Path.Combine(RootFilesDir, "rawprogram4.xml");
+        return File.Exists(path) ? path : null;
+    }
+
+    public static bool HasRequiredRootFiles(string? model = null)
+    {
+        string? efisp = ResolveEfispPath(model);
+        return !string.IsNullOrEmpty(efisp) && File.Exists(efisp);
     }
 
     public static AppSettings LoadSettings()

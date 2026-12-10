@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
 
     private int _isPolling;
     private bool _isBusy;
+    private bool _isInitializingSelectors;
     private bool _isLogExpanded;
     private bool _logDirty;
     private bool _isDialogOpen;
@@ -42,11 +43,15 @@ public sealed partial class MainWindow : Window
     private string _lastPillText = string.Empty;
     private bool _lastPillPulse;
     private string _lastLogLatest = string.Empty;
+    private string _lastAutoSyncedAdbModel = string.Empty;
 
     private OfficialPackageInfo? _cachedOfficial;
     private ArchiveInfo? _cachedArchive;
     private AdbDeviceInfo? _cachedAdb;
     private List<EdlPortInfo> _cachedPorts = new();
+
+    private DeviceProfile ActiveProfile => Config.GetProfile(_settings.SelectedModel);
+    private string ActiveModelId => ActiveProfile.ModelId;
 
     public MainWindow()
     {
@@ -77,6 +82,8 @@ public sealed partial class MainWindow : Window
         UpdateExtractDirLabel();
         S1TxtCustomUrl.Text = _settings.CustomDownloadUrl ?? string.Empty;
         S1TxtArchivePwd.Text = _settings.CustomArchivePassword ?? Config.ArchivePassword;
+        InitializeModelAndKmiSelectors();
+        UpdateModelSpecificUI();
         UpdateStep4PayloadStatus();
 
         MainNav.SelectedItem = NavStep1;
@@ -122,11 +129,11 @@ public sealed partial class MainWindow : Window
         {
             _hasCheckedStartup = true;
 
-            if (!Config.HasRequiredRootFiles())
+            if (!Config.HasRequiredRootFiles(ActiveModelId))
             {
                 await ShowMessageAsync(
                     "核心载荷文件缺失",
-                    $"未在当前工具包目录检测到完整的 02_root_files。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装工具包。");
+                    $"未在当前工具包目录检测到 {ActiveModelId} 所需的 efisp 文件。\n\n当前检测路径：{Config.KitDir}\n请重新完整安装工具包。");
             }
 
             if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb) || !_settings.EnvSetupCompleted)
@@ -347,6 +354,7 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool busy, string? pillText)
     {
         _isBusy = busy;
+        CmbTargetModel.IsEnabled = !busy;
         S1BtnPrimary.IsEnabled = !busy;
         S1BtnDownload088.IsEnabled = !busy;
         BtnEnvManager.IsEnabled = !busy;
@@ -356,6 +364,9 @@ public sealed partial class MainWindow : Window
         S3BtnFlash.IsEnabled = !busy;
         S4BtnFlash.IsEnabled = !busy;
         S4BtnInstallKsu.IsEnabled = !busy;
+        S4CmbKmi.IsEnabled = !busy;
+        S4BtnAutoPatch.IsEnabled = !busy;
+        S4BtnRestoreStock.IsEnabled = !busy;
         S5BtnVerify.IsEnabled = !busy;
         S5BtnInstallKsu.IsEnabled = !busy;
 
@@ -363,6 +374,167 @@ public sealed partial class MainWindow : Window
         {
             SetTopPill(pillText, isGood: false, isWarning: true);
         }
+        else
+        {
+            UpdateStep4PayloadStatus();
+        }
+    }
+
+    private void InitializeModelAndKmiSelectors()
+    {
+        _isInitializingSelectors = true;
+        try
+        {
+            CmbTargetModel.Items.Clear();
+            int modelIndex = 0;
+            for (int i = 0; i < Config.SupportedProfiles.Length; i++)
+            {
+                DeviceProfile profile = Config.SupportedProfiles[i];
+                CmbTargetModel.Items.Add(profile);
+                if (string.Equals(profile.ModelId, _settings.SelectedModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    modelIndex = i;
+                }
+            }
+            CmbTargetModel.SelectedIndex = modelIndex;
+            _settings.SelectedModel = Config.SupportedProfiles[modelIndex].ModelId;
+
+            S4CmbKmi.Items.Clear();
+            int kmiIndex = 0;
+            for (int i = 0; i < Config.SupportedKmiOptions.Length; i++)
+            {
+                string opt = Config.SupportedKmiOptions[i];
+                string label = string.Equals(opt, "AUTO", StringComparison.OrdinalIgnoreCase)
+                    ? "自动检测 (推荐)"
+                    : opt;
+                S4CmbKmi.Items.Add(new ComboBoxItem { Content = label, Tag = opt });
+                if (string.Equals(opt, _settings.PreferredKmi, StringComparison.OrdinalIgnoreCase))
+                {
+                    kmiIndex = i;
+                }
+            }
+            S4CmbKmi.SelectedIndex = kmiIndex;
+        }
+        finally
+        {
+            _isInitializingSelectors = false;
+        }
+    }
+
+    private void SelectTargetModelProgrammatically(string modelId, string reasonLog)
+    {
+        if (!Config.IsSupportedModel(modelId)) return;
+        string normalized = Config.GetProfile(modelId).ModelId;
+        if (string.Equals(_settings.SelectedModel, normalized, StringComparison.OrdinalIgnoreCase)) return;
+
+        _isInitializingSelectors = true;
+        try
+        {
+            for (int i = 0; i < CmbTargetModel.Items.Count; i++)
+            {
+                if (CmbTargetModel.Items[i] is DeviceProfile p
+                    && string.Equals(p.ModelId, normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    CmbTargetModel.SelectedIndex = i;
+                    break;
+                }
+            }
+            _settings.SelectedModel = normalized;
+            Config.SaveSettings(_settings);
+        }
+        finally
+        {
+            _isInitializingSelectors = false;
+        }
+
+        UpdateModelSpecificUI();
+        UpdateStep4PayloadStatus();
+        AppendLog(reasonLog);
+    }
+
+    private void OnTargetModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializingSelectors) return;
+        if (CmbTargetModel.SelectedItem is not DeviceProfile profile) return;
+
+        _settings.SelectedModel = profile.ModelId;
+        Config.SaveSettings(_settings);
+        UpdateModelSpecificUI();
+        RefreshActiveStepUI();
+        AppendLog($"[机型切换] 当前目标机型已切换为：{profile.DisplayName}");
+    }
+
+    private void OnKmiSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializingSelectors) return;
+        if (S4CmbKmi.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            _settings.PreferredKmi = tag;
+            Config.SaveSettings(_settings);
+        }
+    }
+
+    private string GetSelectedKmiPreference()
+    {
+        if (S4CmbKmi.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            return tag;
+        }
+        return _settings.PreferredKmi;
+    }
+
+    private void UpdateModelSpecificUI()
+    {
+        DeviceProfile profile = ActiveProfile;
+        NavFlowHeader.Content = $"刷机流程 ({profile.ModelId})";
+
+        if (profile.HasRecommendedPackage)
+        {
+            S1PageTitle.Text = $"准备系统固件包（{profile.ShortName} · 推荐 {profile.RecommendedVersion}）";
+            S1PageSubtitle.Text = $"五代支持一键下载较稳定的 {profile.RecommendedVersion} 官方包；同时支持填入其他系统直链或导入任意版本五代官方 9008 包（可自动提取并修补）。";
+            S1PrimarySectionTitle.Text = $"主操作（推荐 {profile.RecommendedVersion} 较稳定）";
+            S1BtnDownload088.Visibility = Visibility.Visible;
+            S1BtnCopy088Url.Visibility = Visibility.Visible;
+            S4BtnResetKsuImg.Content = "恢复五代默认内置镜像";
+        }
+        else
+        {
+            S1PageTitle.Text = $"准备系统固件包（{profile.ShortName} · 导入四代官方 9008 包）";
+            S1PageSubtitle.Text = "请导入 Y700 四代 (TB322FC) 官方 9008 线刷包或压缩包（或输入四代直链用 NDM 下载）。严禁刷入五代 088 包，程序会自动识别与拦截！";
+            S1PrimarySectionTitle.Text = "主操作（四代需导入或下载 TB322FC 官方包）";
+            S1BtnDownload088.Visibility = Visibility.Collapsed;
+            S1BtnCopy088Url.Visibility = Visibility.Collapsed;
+            S4BtnResetKsuImg.Content = "清除当前自定义/修补镜像";
+        }
+    }
+
+    private string? GetModelMismatchReason(OfficialPackageInfo? pkg, AdbDeviceInfo? adb = null)
+    {
+        string activeModel = ActiveModelId;
+        if (pkg != null && pkg.IsValid && !string.IsNullOrEmpty(pkg.DetectedModel)
+            && !string.Equals(pkg.DetectedModel, activeModel, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"当前选择的目标机型为 {activeModel}，但导入的系统包识别为 {pkg.DetectedModel}！跨机型刷写会导致变砖，已拦截。";
+        }
+
+        if (adb != null && adb.State == AdbConnState.Ready)
+        {
+            if (!Config.IsSupportedModel(adb.Model))
+            {
+                return $"检测到设备型号为 {adb.Model}，仅支持 Y700 四代 (TB322FC) 与五代 (TB323FU)！";
+            }
+            if (!string.Equals(adb.Model, activeModel, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"ADB 实测设备型号 ({adb.Model}) 与当前所选机型 ({activeModel}) 不一致，请先在顶部切换或确认设备！";
+            }
+            if (pkg != null && pkg.IsValid && !string.IsNullOrEmpty(pkg.DetectedModel)
+                && !string.Equals(pkg.DetectedModel, adb.Model, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"ADB 实测设备 ({adb.Model}) 与当前系统包 ({pkg.DetectedModel}) 不一致，已拦截！";
+            }
+        }
+
+        return null;
     }
 
     private void SetTopPill(string text, bool isGood, bool isWarning = false)
@@ -514,7 +686,24 @@ public sealed partial class MainWindow : Window
                 {
                     _cachedOfficial = off;
                     _cachedArchive = arc;
-                    if (adb != null) _cachedAdb = adb;
+                    if (adb != null)
+                    {
+                        _cachedAdb = adb;
+                        if (adb.State == AdbConnState.Ready && Config.IsSupportedModel(adb.Model))
+                        {
+                            if (!string.Equals(_lastAutoSyncedAdbModel, adb.Model, StringComparison.OrdinalIgnoreCase))
+                            {
+                                _lastAutoSyncedAdbModel = adb.Model;
+                                SelectTargetModelProgrammatically(
+                                    adb.Model,
+                                    $"[自动识别] 检测到连接真机 {adb.Model}，已自动同步目标机型。");
+                            }
+                        }
+                        else if (adb.State == AdbConnState.None)
+                        {
+                            _lastAutoSyncedAdbModel = string.Empty;
+                        }
+                    }
                     if (ports != null) _cachedPorts = ports;
                     RefreshActiveStepUI();
                 });
@@ -534,13 +723,33 @@ public sealed partial class MainWindow : Window
 
         if (_cachedOfficial != null && _cachedOfficial.IsValid)
         {
-            _stepCompleted[0] = true;
+            string? mismatch = GetModelMismatchReason(_cachedOfficial);
+            _stepCompleted[0] = mismatch == null;
+            string modelTag = string.IsNullOrEmpty(_cachedOfficial.DetectedModel)
+                ? "未标明机型"
+                : _cachedOfficial.DetectedModel;
             string pkgTag = _cachedOfficial.IsRecommended088
-                ? "推荐 2.0.12.088 稳定版"
-                : $"自定义系统包 ({_cachedOfficial.PackageName})";
-            S1InfoBar.Severity = InfoBarSeverity.Success;
-            S1InfoBar.Title = $"系统包已就绪：{pkgTag}（共 {_cachedOfficial.ImageFileCount} 个镜像文件）";
-            S1InfoBar.Message = $"路径：{_cachedOfficial.RootPath}\n可直接进入第 2 步检查机型，或按需更换/导入其他系统包。";
+                ? "五代 2.0.12.088 推荐版"
+                : $"{modelTag} · {_cachedOfficial.PackageName}";
+            string bootNote = !string.IsNullOrEmpty(_cachedOfficial.InitBootImgPath)
+                ? (string.IsNullOrEmpty(_cachedOfficial.DetectedKmi)
+                    ? "含原厂 init_boot（支持自动提取修补）"
+                    : $"含原厂 init_boot · KMI={_cachedOfficial.DetectedKmi}")
+                : "未检测到 init_boot.img";
+
+            if (mismatch != null)
+            {
+                S1InfoBar.Severity = InfoBarSeverity.Error;
+                S1InfoBar.Title = $"机型不匹配：{pkgTag}";
+                S1InfoBar.Message = $"{mismatch}\n路径：{_cachedOfficial.RootPath}";
+            }
+            else
+            {
+                S1InfoBar.Severity = InfoBarSeverity.Success;
+                S1InfoBar.Title = $"系统包已就绪：{pkgTag}（{_cachedOfficial.ImageFileCount} 个镜像 · {bootNote}）";
+                S1InfoBar.Message = $"路径：{_cachedOfficial.RootPath}\nSahara：{_cachedOfficial.SaharaSource}";
+            }
+
             S1BtnPrimary.Content = "进入第 2 步：检查机型";
             S1BtnPrimary.Tag = "READY";
             S1ProgressHost.Visibility = Visibility.Collapsed;
@@ -576,19 +785,37 @@ public sealed partial class MainWindow : Window
         else
         {
             S1InfoBar.Severity = InfoBarSeverity.Warning;
-            S1InfoBar.Title = "尚未检测到系统固件包";
-            S1InfoBar.Message = "推荐点击右侧按钮一键下载较稳定的 2.0.12.088 官方包，或通过下方自定义链接/本地导入其他系统包。";
-            S1BtnPrimary.Content = "下载推荐 2.0.12.088 官方包";
-            S1BtnPrimary.Tag = "DOWNLOAD";
+            if (ActiveProfile.HasRecommendedPackage)
+            {
+                S1InfoBar.Title = "尚未检测到系统固件包";
+                S1InfoBar.Message = "五代推荐点击右侧按钮一键下载较稳定的 2.0.12.088 官方包，或通过下方自定义链接/本地导入任意版本官方包。";
+                S1BtnPrimary.Content = "下载推荐 2.0.12.088 官方包";
+                S1BtnPrimary.Tag = "DOWNLOAD";
+            }
+            else
+            {
+                S1InfoBar.Title = $"尚未检测到 {ActiveProfile.ShortName} 系统固件包";
+                S1InfoBar.Message = "请点击下方【导入压缩包 (.7z/.zip)】或【导入已解压系统包目录】加载四代官方 9008 线刷包（或填写四代直链用 NDM 下载）。";
+                S1BtnPrimary.Content = "导入四代官方 9008 系统包目录";
+                S1BtnPrimary.Tag = "BROWSE_DIR";
+            }
             S3ValPackage.Text = "尚未准备系统包（请先回到第 1 步准备）";
         }
 
         if (_currentNavTag == "step1")
         {
             if (_cachedOfficial != null && _cachedOfficial.IsValid)
-                SetTopPill(_cachedOfficial.IsRecommended088 ? "系统包已就绪 (088 推荐版)" : "系统包已就绪 (自定义)", isGood: true);
+            {
+                bool mismatch = GetModelMismatchReason(_cachedOfficial) != null;
+                SetTopPill(
+                    mismatch ? "系统包与机型不匹配" : (_cachedOfficial.IsRecommended088 ? "系统包已就绪 (088 推荐版)" : $"系统包已就绪 ({_cachedOfficial.PackageName})"),
+                    isGood: !mismatch,
+                    isWarning: mismatch);
+            }
             else
+            {
                 SetTopPill("等待准备系统固件包", isGood: false);
+            }
         }
         else if (_currentNavTag == "step2" && _cachedAdb != null)
         {
@@ -616,31 +843,51 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStep4PayloadStatus()
     {
+        string activeModel = ActiveModelId;
         if (!string.IsNullOrWhiteSpace(_settings.CustomKsuImgPath))
         {
             bool exists = File.Exists(_settings.CustomKsuImgPath);
             S4ValKsuImg.Text = exists
-                ? $"自定义版本：{Path.GetFileName(_settings.CustomKsuImgPath)}（{_settings.CustomKsuImgPath}）"
-                : $"自定义镜像不存在：{_settings.CustomKsuImgPath}";
+                ? $"已选/自动修补：{Path.GetFileName(_settings.CustomKsuImgPath)}（{new FileInfo(_settings.CustomKsuImgPath).Length / 1024} KB）"
+                : $"镜像不存在：{_settings.CustomKsuImgPath}";
         }
         else
         {
-            string defImg = Path.Combine(Config.RootFilesDir, "y7005ksu.img");
-            S4ValKsuImg.Text = File.Exists(defImg)
-                ? $"默认内置版本（y7005ksu.img，{new FileInfo(defImg).Length / 1024} KB）"
-                : "缺失默认 y7005ksu.img";
+            string? defImg = Config.ResolveDefaultKsuImgPath(activeModel);
+            S4ValKsuImg.Text = !string.IsNullOrEmpty(defImg) && File.Exists(defImg)
+                ? $"默认内置（{Path.GetFileName(defImg)}，{new FileInfo(defImg).Length / 1024} KB，适用于五代 088）"
+                : $"无内置固定镜像 —— 请点击下方【从当前系统包自动提取并修补】";
         }
 
-        bool efispOk = File.Exists(Path.Combine(Config.RootFilesDir, "efisp_generic_nolog_nosn(1).efi"))
-            && File.Exists(Path.Combine(Config.RootFilesDir, "rawprogram4.xml"));
+        string? efispPath = Config.ResolveEfispPath(activeModel);
+        string? fallbackXml = Config.ResolveModelRawProgramXmlFallback(activeModel);
+        bool efispOk = !string.IsNullOrEmpty(efispPath) && File.Exists(efispPath);
         S4ValRootFiles.Text = efispOk
-            ? $"完整（{Config.RootFilesDir}）"
-            : "缺失 efisp / rawprogram4.xml";
+            ? $"EFI 就绪（{Path.GetFileName(efispPath)}）" + (fallbackXml != null ? " · 动态扫描 + 兜底XML" : " · 从官包动态解析分区")
+            : $"缺失 {activeModel} 可用的 efisp 镜像";
 
         bool edlOk = _cachedOfficial != null && _cachedOfficial.IsValid;
         S4ValEdlTools.Text = edlOk
-            ? $"已就绪（{_cachedOfficial!.PackageName} · {_cachedOfficial.RootPath}）"
+            ? $"已就绪（{_cachedOfficial!.PackageName} · Sahara：{_cachedOfficial.SaharaSource}）"
             : "需先在第 1 步准备系统包（提供 QSaharaServer / fh_loader）";
+
+        string? adbKmi = (_cachedAdb?.State == AdbConnState.Ready)
+            ? CoreEngine.ParseKmiFromKernelString(_cachedAdb.KernelRelease)
+            : null;
+        string pkgKmi = _cachedOfficial?.DetectedKmi ?? string.Empty;
+        string defaultKmi = ActiveProfile.DefaultKmi;
+        S4ValDetectedKmi.Text = !string.IsNullOrEmpty(adbKmi)
+            ? $"识别：{adbKmi} (来自 ADB)"
+            : !string.IsNullOrEmpty(pkgKmi)
+                ? $"识别：{pkgKmi} (来自官包 boot.img)"
+                : $"默认基线：{defaultKmi}（ksud 就绪：{(EnvironmentManager.IsComponentInstalled(EnvComponentId.Ksud) ? "是" : "首次修补时自动下载")}）";
+
+        bool hasPkgInitBoot = edlOk && !string.IsNullOrEmpty(_cachedOfficial?.InitBootImgPath) && File.Exists(_cachedOfficial.InitBootImgPath);
+        if (!_isBusy)
+        {
+            S4BtnAutoPatch.IsEnabled = hasPkgInitBoot;
+            S4BtnRestoreStock.IsEnabled = hasPkgInitBoot;
+        }
 
         if (!string.IsNullOrWhiteSpace(_settings.CustomKsuApkPath))
         {
@@ -686,7 +933,7 @@ public sealed partial class MainWindow : Window
             case AdbConnState.None:
                 S2InfoBar.Severity = InfoBarSeverity.Informational;
                 S2InfoBar.Title = "尚未检测到 ADB 设备";
-                S2InfoBar.Message = "请开机进入系统并打开开发者选项中的 USB 调试，再用数据线连接电脑（若已在 9008 模式且确认为 TB323FU，可直接点下一步）。";
+                S2InfoBar.Message = $"请开机进入系统并打开开发者选项中的 USB 调试，再用数据线连接电脑（若已在 9008 模式且已确认机型为 {ActiveModelId}，可直接点下一步）。";
                 S2ValModel.Text = "未连接";
                 S2ValSys.Text = "-";
                 S2ValBl.Text = "-";
@@ -700,29 +947,31 @@ public sealed partial class MainWindow : Window
         S2ValBl.Text = adb.BootloaderLocked == "1" ? "1 (已锁定，免解BL正常)" : adb.BootloaderLocked;
         S2ValSlot.Text = string.IsNullOrEmpty(adb.SlotSuffix) ? "(未知)" : adb.SlotSuffix;
 
-        if (string.Equals(adb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+        if (Config.IsSupportedModel(adb.Model))
         {
+            DeviceProfile detectedProfile = Config.GetProfile(adb.Model);
             _stepCompleted[1] = true;
             if (string.Equals(adb.SlotSuffix, "_b", StringComparison.OrdinalIgnoreCase))
             {
                 S2InfoBar.Severity = InfoBarSeverity.Warning;
-                S2InfoBar.Title = "机型校验通过：TB323FU（注意：当前在 _b 槽）";
-                S2InfoBar.Message = "检测到当前处于 _b 槽！请务必按顺序先走第 3 步刷 088 整包切回 _a 槽，不可跳过整包直接刷 Root。";
+                S2InfoBar.Title = $"机型校验通过：{detectedProfile.ModelId}（注意：当前在 _b 槽）";
+                S2InfoBar.Message = "检测到当前处于 _b 槽！若刷整包可切回 _a 槽；若直接刷 Root，工具会自动写入当前活动槽位 init_boot_b。";
             }
             else
             {
                 S2InfoBar.Severity = InfoBarSeverity.Success;
-                S2InfoBar.Title = "机型校验通过：联想拯救者 Y700 五代 (TB323FU)";
-                S2InfoBar.Message = "设备校验完全匹配，可以安全点击【下一步：刷 088 整包】。";
+                S2InfoBar.Title = $"机型校验通过：{detectedProfile.DisplayName}";
+                S2InfoBar.Message = $"设备校验匹配（{detectedProfile.ModelId}），若仅需 Root 且已导入同版本官方包，也可直接前往第 4 步自动提取修补。";
             }
-            SetTopPill("ADB 已就绪: TB323FU", isGood: true);
+            SetTopPill($"ADB 已就绪: {detectedProfile.ModelId}", isGood: true);
         }
         else
         {
+            _stepCompleted[1] = false;
             S2InfoBar.Severity = InfoBarSeverity.Error;
             S2InfoBar.Title = "机型不匹配，已拦截！";
-            S2InfoBar.Message = $"实际读到型号：{adb.Model}。本工具仅限 {Config.ExpectedModel}，刷其他机型会变砖，请立即停止！";
-            SetTopPill("非 TB323FU 已拦截", isGood: false, isWarning: true);
+            S2InfoBar.Message = $"实际读到型号：{adb.Model}。本工具仅支持 Y700 五代 (TB323FU) 与 Y700 四代 (TB322FC)，刷其他机型会变砖，请立即停止！";
+            SetTopPill("非支持机型已拦截", isGood: false, isWarning: true);
         }
     }
 
@@ -776,12 +1025,12 @@ public sealed partial class MainWindow : Window
             SetTopPill($"9008 就绪: {selected.PortName}", isGood: true);
         }
         else if (_cachedAdb != null && _cachedAdb.State == AdbConnState.Ready
-            && string.Equals(_cachedAdb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+            && Config.IsSupportedModel(_cachedAdb.Model))
         {
             infoBar.Severity = InfoBarSeverity.Informational;
-            infoBar.Title = $"已连接 ADB ({Config.ExpectedModel})，支持自动进入 9008";
+            infoBar.Title = $"已连接 ADB ({_cachedAdb.Model})，支持自动进入 9008";
             infoBar.Message = $"可直接点击下方【开始刷写】自动重启进 9008 并刷写{modeName}，或点击右侧【一键进入 9008】切换。";
-            SetTopPill("ADB 在线 · 可自动进 9008", isGood: true);
+            SetTopPill($"ADB 在线 ({_cachedAdb.Model})", isGood: true);
         }
         else if (_cachedAdb != null && _cachedAdb.State == AdbConnState.Unauthorized)
         {
@@ -924,7 +1173,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (tag == "BROWSE_DIR")
+        {
+            OnBrowseOfficialDirClick(sender, e);
+            return;
+        }
+
         string? customUrl = string.IsNullOrWhiteSpace(S1TxtCustomUrl.Text) ? null : S1TxtCustomUrl.Text.Trim();
+        if (customUrl == null && !ActiveProfile.HasRecommendedPackage)
+        {
+            await ShowMessageAsync(
+                "四代无内置官方包链接",
+                $"当前选择的 {ActiveProfile.DisplayName} 需要由你提供四代 (TB322FC) 官方 9008 包或直链。\n\n请在下方填入四代直链用 NDM 下载，或直接点击【导入压缩包】/【导入已解压系统包目录】。");
+            return;
+        }
         await LaunchDownloadWithNdmAsync(customUrl, customUrl == null ? "推荐 2.0.12.088 稳定版官方包" : "自定义系统包");
     }
 
@@ -959,12 +1221,18 @@ public sealed partial class MainWindow : Window
         {
             _settings.CustomOfficialDir = pkg.RootPath;
             Config.SaveSettings(_settings);
-            AppendLog($"[导入系统包] {pkg.PackageName} -> {pkg.RootPath}");
+            if (!string.IsNullOrEmpty(pkg.DetectedModel) && Config.IsSupportedModel(pkg.DetectedModel))
+            {
+                SelectTargetModelProgrammatically(
+                    pkg.DetectedModel,
+                    $"[导入系统包] 识别为 {pkg.DetectedModel}，已自动切换目标机型。");
+            }
+            AppendLog($"[导入系统包] {pkg.PackageName} ({(string.IsNullOrEmpty(pkg.DetectedModel) ? "未标明机型" : pkg.DetectedModel)}, Sahara: {pkg.SaharaSource}) -> {pkg.RootPath}");
             TriggerBackgroundPoll();
         }
         else
         {
-            await ShowMessageAsync("目录无效", "所选目录中未找到完整的 image\\multi_image_qti.mbn、prog_firehose_ddr.elf 与 tool\\QSaharaServer.exe，请检查解压层级。");
+            await ShowMessageAsync("目录无效", "所选目录中未找到完整的 image\\firehose 编程器、rawprogram*.xml 与 tool\\QSaharaServer.exe，请检查解压层级。");
         }
     }
 
@@ -1070,6 +1338,13 @@ public sealed partial class MainWindow : Window
                     {
                         _settings.CustomOfficialDir = extractedRoot;
                         Config.SaveSettings(_settings);
+                        OfficialPackageInfo extractedPkg = CoreEngine.FindOfficialPackage(extractedRoot);
+                        if (extractedPkg.IsValid && !string.IsNullOrEmpty(extractedPkg.DetectedModel))
+                        {
+                            SelectTargetModelProgrammatically(
+                                extractedPkg.DetectedModel,
+                                $"[解压识别] 识别为 {extractedPkg.DetectedModel}，已自动切换目标机型。");
+                        }
                     }
                     _stepCompleted[0] = true;
                     TriggerBackgroundPoll();
@@ -1110,6 +1385,7 @@ public sealed partial class MainWindow : Window
         if (_currentNavTag == "step3") S3ProgressText.Text = "正在向平板发送进 9008 指令...";
         if (_currentNavTag == "step4") S4ProgressText.Text = "正在向平板发送进 9008 指令...";
 
+        string expectedModel = ActiveModelId;
         _ = Task.Run(() =>
         {
             EdlEnterResult res = CoreEngine.RebootToEdlAndWait(
@@ -1120,7 +1396,8 @@ public sealed partial class MainWindow : Window
                     if (_currentNavTag == "step3") S3ProgressText.Text = status;
                     if (_currentNavTag == "step4") S4ProgressText.Text = status;
                 }),
-                AppendLog);
+                AppendLog,
+                expectedModel);
 
             DispatcherQueue.TryEnqueue(async () =>
             {
@@ -1157,6 +1434,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        string? pkgMismatch = GetModelMismatchReason(_cachedOfficial);
+        if (pkgMismatch != null)
+        {
+            await ShowMessageAsync("防砖互锁 · 已拦截", pkgMismatch);
+            return;
+        }
+
         EdlPortInfo? selectedPort = S3CmbPort.SelectedItem as EdlPortInfo;
         bool needAutoEdl = false;
 
@@ -1166,9 +1450,10 @@ public sealed partial class MainWindow : Window
             _cachedAdb = liveAdb;
             if (liveAdb.State == AdbConnState.Ready)
             {
-                if (!string.Equals(liveAdb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+                string? adbMismatch = GetModelMismatchReason(_cachedOfficial, liveAdb);
+                if (adbMismatch != null)
                 {
-                    await ShowMessageAsync("机型不匹配，已拦截", $"检测到设备型号为 {liveAdb.Model}，仅支持 {Config.ExpectedModel}！");
+                    await ShowMessageAsync("机型不匹配，已拦截", adbMismatch);
                     return;
                 }
                 needAutoEdl = true;
@@ -1184,11 +1469,11 @@ public sealed partial class MainWindow : Window
 
         string pkgDesc = _cachedOfficial.IsRecommended088
             ? "推荐 2.0.12.088 官方稳定版"
-            : $"自定义系统包（{_cachedOfficial.PackageName}）";
+            : $"{ActiveProfile.ShortName} 系统包（{_cachedOfficial.PackageName}）";
 
         string confirmBody = needAutoEdl
-            ? $"当前检测到 ADB 设备 (TB323FU)，确认由电脑自动重启进入 9008 并刷入「{pkgDesc}」？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！"
-            : $"确认使用端口 {selectedPort!.PortName} 刷入「{pkgDesc}」？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！";
+            ? $"当前检测到 ADB 设备 ({ActiveModelId})，确认由电脑自动重启进入 9008 并刷入「{pkgDesc}」？\n\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。\n• 刷写过程中切勿拔线或断电！"
+            : $"确认使用端口 {selectedPort!.PortName} 为 {ActiveProfile.DisplayName} 刷入「{pkgDesc}」？\n\n• 请再次确认当前接入的 9008 设备确实为 {ActiveModelId}！\n• 刷写将彻底清空平板全部数据（耗时约 5-8 分钟）。";
 
         bool confirmed = await ShowConfirmAsync("确认刷入系统固件包", confirmBody, "确认开始刷写");
         if (!confirmed) return;
@@ -1201,6 +1486,7 @@ public sealed partial class MainWindow : Window
 
         OfficialPackageInfo pkgSnap = _cachedOfficial;
         string? initialPort = selectedPort?.PortName;
+        string targetModelSnap = ActiveModelId;
 
         _ = Task.Run(() =>
         {
@@ -1210,7 +1496,8 @@ public sealed partial class MainWindow : Window
                 EdlEnterResult edlRes = CoreEngine.RebootToEdlAndWait(
                     20,
                     st => DispatcherQueue.TryEnqueue(() => S3ProgressText.Text = st),
-                    AppendLog);
+                    AppendLog,
+                    targetModelSnap);
                 if (!edlRes.Success || edlRes.Port == null)
                 {
                     DispatcherQueue.TryEnqueue(async () =>
@@ -1270,15 +1557,15 @@ public sealed partial class MainWindow : Window
     {
         string? file = NativeFileDialogs.PickFile(
             GetOwnerHwnd(),
-            "选择自定义 KernelSU init_boot 镜像 (.img，<= 8 MB)",
+            "选择自定义 KernelSU init_boot 镜像 (.img)",
             "镜像文件 (*.img)",
             "*.img");
 
         if (string.IsNullOrEmpty(file)) return;
         FileInfo fi = new(file);
-        if (fi.Length <= 0 || fi.Length > Config.MaxInitBootBytes)
+        if (fi.Length <= 0 || fi.Length > 64L * 1024 * 1024)
         {
-            await ShowMessageAsync("镜像大小无效", $"所选镜像大小为 {fi.Length / 1024} KB，init_boot_a 分区上限为 8192 KB (8 MB)，请确认后重选。");
+            await ShowMessageAsync("镜像大小无效", $"所选镜像大小为 {fi.Length / 1024} KB，请确认是否为有效的 init_boot 镜像文件。");
             return;
         }
 
@@ -1293,7 +1580,196 @@ public sealed partial class MainWindow : Window
         _settings.CustomKsuImgPath = null;
         Config.SaveSettings(_settings);
         UpdateStep4PayloadStatus();
-        AppendLog("[KSU 镜像] 已恢复默认内置镜像 y7005ksu.img。");
+        AppendLog(ActiveProfile.HasRecommendedPackage
+            ? "[KSU 镜像] 已恢复五代默认内置镜像 y7005ksu.img。"
+            : "[KSU 镜像] 已清除自定义/修补镜像选择。");
+    }
+
+    private async void OnAutoPatchKsuClick(object sender, RoutedEventArgs e)
+    {
+        if (_cachedOfficial == null || !_cachedOfficial.IsValid)
+        {
+            await ShowMessageAsync("尚未准备系统包", "请先在第 1 步导入对应机型的官方 9008 系统包。");
+            return;
+        }
+
+        string? mismatch = GetModelMismatchReason(_cachedOfficial, _cachedAdb);
+        if (mismatch != null)
+        {
+            await ShowMessageAsync("机型不匹配，已拦截", mismatch);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_cachedOfficial.InitBootImgPath) || !File.Exists(_cachedOfficial.InitBootImgPath))
+        {
+            await ShowMessageAsync("未找到 init_boot.img", $"当前系统包目录 {_cachedOfficial.ImageDir} 中未找到 init_boot.img / init_boot_a.img。");
+            return;
+        }
+
+        string targetModelSnap = ActiveModelId;
+        OfficialPackageInfo pkgSnap = _cachedOfficial;
+        string kmiPref = GetSelectedKmiPreference();
+        string? adbKernel = (_cachedAdb != null && _cachedAdb.State == AdbConnState.Ready) ? _cachedAdb.KernelRelease : null;
+        bool useMirror = _settings.UseChinaMirror;
+
+        SetBusy(true, "正在提取并修补 init_boot...");
+        S4PatchProgressBar.Visibility = Visibility.Visible;
+        S4PatchProgressBar.Value = 0;
+        S4PatchStatusText.Text = "正在初始化 ksud 修补引擎并解析内核 KMI...";
+
+        AutoPatchResult res = await CoreEngine.AutoPatchInitBootAsync(
+            pkgSnap,
+            targetModelSnap,
+            kmiPref,
+            adbKernel,
+            useMirror,
+            pct => DispatcherQueue.TryEnqueue(() => S4PatchProgressBar.Value = Math.Clamp(pct, 0, 100)),
+            st => DispatcherQueue.TryEnqueue(() =>
+            {
+                SetTopPill(st, isGood: false, isWarning: true);
+                S4PatchStatusText.Text = st;
+            }),
+            AppendLog);
+
+        SetBusy(false, null);
+        S4PatchProgressBar.Visibility = Visibility.Collapsed;
+
+        if (res.Success && !string.IsNullOrEmpty(res.PatchedImgPath))
+        {
+            _settings.CustomKsuImgPath = res.PatchedImgPath;
+            Config.SaveSettings(_settings);
+            S4PatchStatusText.Text = $"已就绪：{res.Message}";
+            UpdateStep4PayloadStatus();
+            SetTopPill($"修补完成 ({res.Kmi})", isGood: true);
+            await ShowMessageAsync(
+                "自动提取并修补成功",
+                $"{res.Message}\n\n已自动选为第 4 步待刷入镜像：\n{res.PatchedImgPath}\n\n现在可直接点击【开始刷入 Root + 开机免小字】写入设备！");
+        }
+        else
+        {
+            S4PatchStatusText.Text = "修补失败：" + res.Message;
+            SetTopPill("自动修补失败", isGood: false, isWarning: true);
+            await ShowMessageAsync("自动修补失败", res.Message);
+        }
+    }
+
+    private async void OnRestoreStockInitBootClick(object sender, RoutedEventArgs e)
+    {
+        if (_cachedOfficial == null || !_cachedOfficial.IsValid)
+        {
+            await ShowMessageAsync("缺少系统包", "请先在第 1 步导入对应机型的官方 9008 系统包。");
+            return;
+        }
+
+        string? mismatch = GetModelMismatchReason(_cachedOfficial);
+        if (mismatch != null)
+        {
+            await ShowMessageAsync("防砖互锁 · 已拦截", mismatch);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_cachedOfficial.InitBootImgPath) || !File.Exists(_cachedOfficial.InitBootImgPath))
+        {
+            await ShowMessageAsync("未找到原厂 init_boot", $"当前系统包 {_cachedOfficial.ImageDir} 中缺少 init_boot.img。");
+            return;
+        }
+
+        EdlPortInfo? selectedPort = S4CmbPort.SelectedItem as EdlPortInfo;
+        bool needAutoEdl = false;
+        string? slotSuffix = _cachedAdb?.SlotSuffix;
+
+        if (selectedPort == null)
+        {
+            AdbDeviceInfo liveAdb = await Task.Run(() => CoreEngine.QueryAdbDevice(false));
+            _cachedAdb = liveAdb;
+            slotSuffix = liveAdb.SlotSuffix;
+            if (liveAdb.State == AdbConnState.Ready)
+            {
+                string? adbMismatch = GetModelMismatchReason(_cachedOfficial, liveAdb);
+                if (adbMismatch != null)
+                {
+                    await ShowMessageAsync("机型不匹配，已拦截", adbMismatch);
+                    return;
+                }
+                needAutoEdl = true;
+            }
+            else
+            {
+                await ShowMessageAsync(
+                    "未检测到 9008 端口",
+                    "救回模式请长按平板【电源+音量-】15秒强关，再按住【音量+】插长边口进入 9008 端口，刷新端口后重试。");
+                return;
+            }
+        }
+
+        string targetPart = string.Equals(slotSuffix, "_b", StringComparison.OrdinalIgnoreCase) ? "init_boot_b" : "init_boot_a";
+        bool confirmed = await ShowConfirmAsync(
+            "确认还原官包原厂 init_boot（救回）",
+            $"将把当前官方包（{_cachedOfficial.PackageName}）的原厂 {Path.GetFileName(_cachedOfficial.InitBootImgPath)} 写入 {targetPart} 分区以恢复正常开机。\n\n• 本操作仅重写 {targetPart}，不会清除用户数据。",
+            "立即刷回原厂引导");
+        if (!confirmed) return;
+
+        SetBusy(true, needAutoEdl ? "正在进入 9008..." : "正在刷回原厂 init_boot...");
+        S4ProgressBar.Value = 0;
+        S4ProgressText.Text = $"准备刷回原厂 {targetPart}...";
+
+        OfficialPackageInfo pkgSnap = _cachedOfficial;
+        string targetModelSnap = ActiveModelId;
+        string? initialPort = selectedPort?.PortName;
+
+        _ = Task.Run(() =>
+        {
+            string portName = initialPort ?? string.Empty;
+            if (needAutoEdl)
+            {
+                EdlEnterResult edlRes = CoreEngine.RebootToEdlAndWait(
+                    20,
+                    st => DispatcherQueue.TryEnqueue(() => S4ProgressText.Text = st),
+                    AppendLog,
+                    targetModelSnap);
+                if (!edlRes.Success || edlRes.Port == null)
+                {
+                    DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        SetBusy(false, null);
+                        S4ProgressText.Text = edlRes.Message;
+                        await ShowMessageAsync("自动进入 9008 未完成", edlRes.Message);
+                        TriggerBackgroundPoll();
+                    });
+                    return;
+                }
+                portName = edlRes.Port.PortName;
+            }
+
+            bool ok = CoreEngine.FlashStockInitBootOnly(
+                pkgSnap,
+                targetModelSnap,
+                portName,
+                slotSuffix,
+                pct => DispatcherQueue.TryEnqueue(() =>
+                {
+                    S4ProgressBar.Value = Math.Clamp(pct, 0, 100);
+                    S4ProgressText.Text = $"正在刷回原厂 {targetPart}... {pct}%";
+                }),
+                AppendLog);
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                if (ok)
+                {
+                    S4ProgressBar.Value = 100;
+                    S4ProgressText.Text = $"已刷回原厂 {targetPart}，平板正在重启。";
+                    await ShowMessageAsync("刷回成功", $"已成功把官包原厂 init_boot 写入 {targetPart}，平板正在重启恢复系统。");
+                }
+                else
+                {
+                    S4ProgressText.Text = "刷回原厂 init_boot 失败，请展开底部详细日志排查。";
+                    await ShowMessageAsync("刷回失败", "刷回原厂 init_boot 失败，请展开底部详细日志查看报错。");
+                }
+                TriggerBackgroundPoll();
+            });
+        });
     }
 
     private void OnBrowseKsuApkClick(object sender, RoutedEventArgs e)
@@ -1329,33 +1805,52 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        string? pkgMismatch = GetModelMismatchReason(_cachedOfficial);
+        if (pkgMismatch != null)
+        {
+            await ShowMessageAsync("防砖互锁 · 已拦截", pkgMismatch);
+            return;
+        }
+
+        if (!Config.HasRequiredRootFiles(ActiveModelId))
+        {
+            await ShowMessageAsync("文件缺失", $"02_root_files 目录缺少 {ActiveModelId} 可用的 efisp 镜像。");
+            return;
+        }
+
         string? customImg = _settings.CustomKsuImgPath;
         if (string.IsNullOrWhiteSpace(customImg))
         {
-            if (!Config.HasRequiredRootFiles())
+            string? defaultImg = Config.ResolveDefaultKsuImgPath(ActiveModelId);
+            if (string.IsNullOrEmpty(defaultImg))
             {
-                await ShowMessageAsync("文件缺失", "02_root_files 目录缺少 y7005ksu.img / efisp / rawprogram4.xml。");
+                await ShowMessageAsync(
+                    "尚未准备 KSU Root 镜像",
+                    $"{ActiveProfile.DisplayName} 没有内置固定镜像。\n\n请先点击本页上方蓝色按钮【从当前系统包自动提取并修补 KSU 镜像】，或选择已修补好的 .img 文件。");
                 return;
             }
         }
         else if (!File.Exists(customImg))
         {
-            await ShowMessageAsync("自定义镜像不存在", $"未找到自定义 KSU 镜像：{customImg}");
+            await ShowMessageAsync("自定义/修补镜像不存在", $"未找到 KSU 镜像：{customImg}");
             return;
         }
 
         EdlPortInfo? selectedPort = S4CmbPort.SelectedItem as EdlPortInfo;
         bool needAutoEdl = false;
+        string? slotSuffix = _cachedAdb?.SlotSuffix;
 
         if (selectedPort == null)
         {
             AdbDeviceInfo liveAdb = await Task.Run(() => CoreEngine.QueryAdbDevice(false));
             _cachedAdb = liveAdb;
+            slotSuffix = liveAdb.SlotSuffix;
             if (liveAdb.State == AdbConnState.Ready)
             {
-                if (!string.Equals(liveAdb.Model, Config.ExpectedModel, StringComparison.OrdinalIgnoreCase))
+                string? adbMismatch = GetModelMismatchReason(_cachedOfficial, liveAdb);
+                if (adbMismatch != null)
                 {
-                    await ShowMessageAsync("机型不匹配，已拦截", $"检测到设备型号为 {liveAdb.Model}，仅支持 {Config.ExpectedModel}！");
+                    await ShowMessageAsync("机型不匹配，已拦截", adbMismatch);
                     return;
                 }
                 needAutoEdl = true;
@@ -1369,13 +1864,14 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        string targetInitLabel = string.Equals(slotSuffix, "_b", StringComparison.OrdinalIgnoreCase) ? "init_boot_b" : "init_boot_a";
         string ksuDesc = string.IsNullOrWhiteSpace(customImg)
-            ? "默认内置 y7005ksu.img"
-            : $"自定义镜像 {Path.GetFileName(customImg)}";
+            ? $"默认内置 {Path.GetFileName(Config.ResolveDefaultKsuImgPath(ActiveModelId))}"
+            : $"镜像 {Path.GetFileName(customImg)}";
 
         string confirmBody = needAutoEdl
-            ? $"当前检测到 ADB 设备 (TB323FU)，确认由电脑自动重启进入 9008 并写入 init_boot_a ({ksuDesc}) 与 efisp？\n\n请确认平板已刷完系统包并至少成功进过一次桌面（当前在 _a 槽）。"
-            : $"确认通过 {selectedPort!.PortName} 写入 init_boot_a ({ksuDesc}) 与 efisp？\n\n请确认平板已刷完系统包并至少成功进过一次桌面（当前在 _a 槽）。";
+            ? $"当前检测到 ADB 设备 ({ActiveModelId})，确认由电脑自动重启进入 9008 并写入 {targetInitLabel} ({ksuDesc}) 与 efisp？\n\n程序将从当前官方包 XML 动态匹配分区所在 LUN，确保安全写入。"
+            : $"确认通过 {selectedPort!.PortName} 为 {ActiveProfile.DisplayName} 写入 {targetInitLabel} ({ksuDesc}) 与 efisp？\n\n请确认接入的 9008 设备确实为 {ActiveModelId}。";
 
         bool confirmed = await ShowConfirmAsync("确认刷入 Root + 开机免小字", confirmBody, "立即写入");
         if (!confirmed) return;
@@ -1384,9 +1880,10 @@ public sealed partial class MainWindow : Window
         S4ProgressBar.Value = 0;
         S4ProgressText.Text = needAutoEdl
             ? "正在通过 ADB 自动重启平板进入 9008..."
-            : $"正在通过 {selectedPort!.PortName} 写入 init_boot_a + efisp...";
+            : $"正在通过 {selectedPort!.PortName} 写入 {targetInitLabel} + efisp...";
 
         OfficialPackageInfo pkgSnap = _cachedOfficial;
+        string targetModelSnap = ActiveModelId;
         string? initialPort = selectedPort?.PortName;
 
         _ = Task.Run(() =>
@@ -1397,7 +1894,8 @@ public sealed partial class MainWindow : Window
                 EdlEnterResult edlRes = CoreEngine.RebootToEdlAndWait(
                     20,
                     st => DispatcherQueue.TryEnqueue(() => S4ProgressText.Text = st),
-                    AppendLog);
+                    AppendLog,
+                    targetModelSnap);
                 if (!edlRes.Success || edlRes.Port == null)
                 {
                     DispatcherQueue.TryEnqueue(async () =>
@@ -1413,14 +1911,16 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     SetTopPill("正在刷入 Root + 开机免小字...", isGood: false, isWarning: true);
-                    S4ProgressText.Text = $"已进入 {portName}，正在写入 init_boot_a + efisp...";
+                    S4ProgressText.Text = $"已进入 {portName}，正在写入 {targetInitLabel} + efisp...";
                 });
             }
 
             bool ok = CoreEngine.FlashRootOnly(
                 pkgSnap,
+                targetModelSnap,
                 portName,
                 customImg,
+                slotSuffix,
                 pct => DispatcherQueue.TryEnqueue(() =>
                 {
                     S4ProgressBar.Value = Math.Clamp(pct, 0, 100);
@@ -1480,8 +1980,17 @@ public sealed partial class MainWindow : Window
                     return;
                 }
 
-                S5ValSys.Text = adb.SystemVersion + (adb.SystemVersion == Config.ExpectedVersion ? "  (匹配推荐 088)" : string.Empty);
-                S5ValKernel.Text = adb.KernelRelease + (adb.KernelRelease == Config.ExpectedKernel ? "  (匹配)" : string.Empty);
+                if (Config.IsSupportedModel(adb.Model))
+                {
+                    SelectTargetModelProgrammatically(
+                        adb.Model,
+                        $"[验证] 检测到设备 {adb.Model}，已同步目标机型。");
+                }
+
+                string modelNote = string.IsNullOrEmpty(adb.Model) ? "" : $"[{adb.Model}] ";
+                S5ValSys.Text = modelNote + adb.SystemVersion + (adb.SystemVersion == Config.ExpectedVersion && adb.Model == "TB323FU" ? "  (匹配推荐 088)" : string.Empty);
+                string? parsedKmi = CoreEngine.ParseKmiFromKernelString(adb.KernelRelease);
+                S5ValKernel.Text = adb.KernelRelease + (!string.IsNullOrEmpty(parsedKmi) ? $"  (KMI={parsedKmi})" : string.Empty);
                 S5ValBl.Text = $"flash.locked={adb.BootloaderLocked} / verifiedboot={adb.VerifiedBootState}";
                 S5ValKsu.Text = adb.HasKernelSuModule
                     ? $"已加载 ({adb.KernelSuModuleLine})"
@@ -1494,7 +2003,7 @@ public sealed partial class MainWindow : Window
                 {
                     _stepCompleted[4] = true;
                     S5InfoBar.Severity = InfoBarSeverity.Success;
-                    S5InfoBar.Title = "恭喜！088 + KernelSU Root + 开机免小字 验证全部通过！";
+                    S5InfoBar.Title = $"恭喜！{Config.GetProfile(adb.Model).ShortName} KernelSU Root + 开机免小字 验证通过！";
                     S5InfoBar.Message = "现在可点击下方【一键安装 KSU管理器.apk】，然后切记关闭系统自动更新。";
                     SetTopPill("验证通过 · Root 已生效", isGood: true);
                 }
@@ -1898,11 +2407,13 @@ public sealed partial class MainWindow : Window
         sb.AppendLine($"WindowWidth={sz.Width}");
         sb.AppendLine($"WindowHeight={sz.Height}");
         sb.AppendLine($"AspectRatio={ratio:F3}");
-        sb.AppendLine($"HasRequiredRootFiles={Config.HasRequiredRootFiles()}");
+        sb.AppendLine($"SelectedModel={ActiveModelId}");
+        sb.AppendLine($"HasRequiredRootFiles={Config.HasRequiredRootFiles(ActiveModelId)}");
         sb.AppendLine($"AdbExists={File.Exists(Config.AdbPath)}");
         sb.AppendLine($"SevenZrExists={File.Exists(Config.SevenZrPath)}");
         sb.AppendLine($"NdmExists={File.Exists(Config.NdmPath)}");
         sb.AppendLine($"KsuApkExists={File.Exists(Config.KsuApkPath)}");
+        sb.AppendLine($"KsudExists={EnvironmentManager.IsComponentInstalled(EnvComponentId.Ksud)}");
         sb.AppendLine($"VioletExists={File.Exists(Config.VioletToolPath)}");
         sb.AppendLine("Result=PASS");
         return sb.ToString();

@@ -1,10 +1,10 @@
-# 联想拯救者 Y700 五代 (TB323FU) 免解 BL 一键刷机工具
+# 菠萝工具箱 — Y700 四代 / 五代 免解 BL 一键刷机工具
 
 > **作者**：菠萝味的鱼Z  
-> **当前版本**：V1.0.2（极简纯净 WinUI 3 版 · 仅保留简体中文）  
+> **当前版本**：V1.0.3（极简纯净 WinUI 3 版 · 支持 Y700 四代 `TB322FC` / 五代 `TB323FU`）  
 > **GitHub 仓库**：[https://github.com/Cyruss-top/Y700-noblroot](https://github.com/Cyruss-top/Y700-noblroot)
 
-一款面向 **联想拯救者 Y700 五代（`TB323FU`）** 的 **免解锁 Bootloader（全程保持 `flash.locked=1`）** 高通 EDL（9008）自动化线刷 + KernelSU Root + 开机免小字工具，采用原生 **WinUI 3 + Windows 11 设置风格** 界面。
+一款面向 **联想拯救者 Y700 四代（`TB322FC`）与五代（`TB323FU`）** 的 **免解锁 Bootloader（全程保持 `flash.locked=1`）** 高通 EDL（9008）自动化线刷 + KernelSU 自动提取修补 Root + 开机免小字工具，采用原生 **WinUI 3 + Windows 11 设置风格** 界面。
 
 ---
 
@@ -13,19 +13,19 @@
 - **原生 Win11 Fluent UI**：基于 Windows App SDK (WinUI 3) 与 Mica 材质打造，支持深色 / 浅色一键切换、高 DPI 自适应缩放、底部可折叠实时日志抽屉与安全操作拦截。
 - **五步向导式全流程**：
   1. **准备系统包**：推荐一键唤起 NeatDM 断点续传下载较稳定的 `2.0.12.088` 官方包（9.58 GB），支持自定义解压目录并自动填入官方密码 `FC(fv:SknR` 调用 `7zr` 解压校验；同时支持填入其他系统直链拉起 NDM 下载、或导入本地 `.7z` / `.zip` 压缩包与已解压系统包目录。
-  2. **检查机型**：通过 ADB 自动读取 `ro.product.model`、系统版本、BL 状态与活动槽位（`_a` / `_b`），拦截非 `TB323FU` 机型防止刷砖。
-  3. **刷入系统包**：支持推荐 `2.0.12.088` 或自定义系统包；支持 ADB 自动重启进入 9008 或电脑端【一键进入 9008】按钮手动触发，自动扫描 Qualcomm HS-USB QDLoader 9008 端口并流式调用 `QSaharaServer` + `fh_loader` 刷入全部分区并切回 `_a` 槽。
-  4. **刷入 Root + 自定义 KSU 版本与管理器安装**：同样支持电脑端自动 / 一键进入 9008，支持选择自定义 KSU Root 镜像（`.img`，<= 8 MB）或使用默认内置镜像写入 `init_boot_a` 与 `efisp`；支持在第 4 步直接选择自定义 KSU 管理器 APK 安装到平板（未自定义时默认自动获取 GitHub 官方最新版 `tiann/KernelSU`，离线兜底 `v3.3.1`）。
-  5. **验证与收尾**：一键校验系统版本、内核、`/proc/modules` 中 `kernelsu` 加载状态及 `su` 权限，并支持补装 KSU 管理器 APK。
+  2. **检查机型**：通过 ADB 自动读取 `ro.product.model`、系统版本、BL 状态与活动槽位（`_a` / `_b`），支持自动识别 `TB323FU` 与 `TB322FC` 并执行三方防砖互锁，拦截错配固件刷写。
+  3. **刷入系统包**：支持五代推荐 `2.0.12.088` 或四代/五代任意版本官方 9008 包；自动解析官包脚本 `QSaharaServer` 参数，支持 ADB 自动重启进入 9008 或电脑端【一键进入 9008】手动触发，流式调用 `fh_loader` 完成刷写。
+  4. **自动提取修补与刷入 Root**：支持一键从任意版本官方 9008 包自动提取 `init_boot.img`、解析内核 KMI 并按需拉取 `ksud.exe` + `ksuinit` + 对应 LKM 模块自动修补（亦支持默认镜像或自定义 `.img`）；跨 LUN 动态匹配写入活动槽位 `init_boot` 与 `efisp`；提供「还原官包原厂 `init_boot`（救回）」无损恢复按钮；支持在第 4 步直接安装自定义或最新版 KernelSU 管理器 APK。
+  5. **验证与收尾**：一键校验系统版本、内核 KMI、`/proc/modules` 中 `kernelsu` 加载状态及 `su` 权限，并支持补装 KSU 管理器 APK。
 - **自动检查更新与强制更新**：启动时自动检测 GitHub Releases 最新版本（亦可在「关于工具」中手动检查），支持 `[强制更新]` / `[FORCE_UPDATE]` 或 `min_version: X.Y.Z` 强制升级提示与一键下载安装。
-- **单安装包分发（极简纯净瘦身版）**：移除全部闭源/大体积第三方外置工具并仅保留简体中文界面，通过 Inno Setup 6 打包为轻量化 Windows 安装程序（`Y700五代免解BL刷机工具_V1.0.2_Setup.exe`）；首次启动弹窗按需从官方源 / GitHub（支持国内镜像加速切换）下载 ADB（必选）、7zr、NDM、KernelSU APK 与紫罗兰工具箱。
+- **单安装包分发（极简纯净瘦身版）**：移除全部闭源/大体积第三方外置工具并仅保留简体中文界面，通过 Inno Setup 6 打包为轻量化 Windows 安装程序（`菠萝工具箱_V1.0.3_Setup.exe`）；首次启动弹窗按需从官方源 / GitHub（支持国内镜像加速切换）下载 ADB（必选）、7zr、NDM、KernelSU APK、`ksud` 修补引擎与紫罗兰工具箱。
 
 ---
 
 ## 适用范围与注意事项
 
-- **适用机型**：仅限联想拯救者 Y700 五代（`TB323FU`），**禁止用于四代 / 三代或其他机型**。
-- **适用系统版本**：无限制（刷机包自带并写入 `ZUXOS_2.0.12.088_260610_PRC` 官方基线）。
+- **适用机型**：联想拯救者 Y700 五代（`TB323FU`）与 Y700 四代（`TB322FC`）；**严禁四代与五代官方包混刷**（工具已内置包机型自动识别与拦截）。
+- **适用系统版本**：五代推荐 `ZUXOS_2.0.12.088_260610_PRC` 官方基线；支持四代/五代任意版本官方 9008 包自动提取与 `ksud` 修补 `init_boot`（具体版本免解 BL 能否过 `efisp` 引导取决于官方 ABL 是否封堵，遇到异常可通过 9008 一键刷回官包原厂 `init_boot` 无损救回）。
 - **其他 Root 方案说明**：本方案原理为「`efisp` 开机免小字 + EDL 写 `init_boot_a`」，工具内置已验证稳定的 KernelSU (LKM)；原理上基于官方 `init_boot` 修补且兼容 Android 16 / 6.12 内核的 Magisk / KernelSU 衍生版镜像（<= 8 MB）同样可通过替换镜像刷入。
 - **刷前必看**：
   - 刷 088 整包会清空设备全部数据，请提前备份。
@@ -74,7 +74,7 @@ dotnet publish src\v3.0-winui\Y700FlashTool.WinUI.csproj -c Release -r win-x64 -
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
-产物输出至：`dist\Y700五代免解BL刷机工具_V1.0.2_Setup.exe`。
+产物输出至：`dist\菠萝工具箱_V1.0.3_Setup.exe`。
 
 ---
 
