@@ -306,6 +306,69 @@ internal static class EnvironmentManager
             : (false, $"KernelSU 下载失败：{err}");
     }
 
+    private static string KsudTagFilePath => Path.Combine(Config.UserKsudDir, "ksud.tag");
+
+    private static string GetLkmTagFilePath(string cleanKmi) =>
+        Path.Combine(Config.UserKsudDir, $"lkm_{cleanKmi}.tag");
+
+    private static string? ReadCachedTag(string tagPath)
+    {
+        try
+        {
+            if (!File.Exists(tagPath)) return null;
+            string t = File.ReadAllText(tagPath).Trim();
+            return string.IsNullOrWhiteSpace(t) ? null : t;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void WriteCachedTag(string tagPath, string tag)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return;
+            Directory.CreateDirectory(Config.UserKsudDir);
+            File.WriteAllText(tagPath, tag.Trim());
+        }
+        catch
+        {
+        }
+    }
+
+    public static async Task<string?> GetLatestKernelSuTagAsync(CancellationToken ct)
+    {
+        string? tag = await TryGetTagViaRedirectAsync(Config.KernelSuReleasesLatestPage, ct);
+        if (!string.IsNullOrWhiteSpace(tag))
+        {
+            return tag;
+        }
+
+        try
+        {
+            using HttpRequestMessage apiReq = new(HttpMethod.Get, Config.KernelSuReleasesLatestApi);
+            apiReq.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using HttpResponseMessage apiResp = await ProbeClient.SendAsync(apiReq, ct);
+            if (apiResp.IsSuccessStatusCode)
+            {
+                string json = await apiResp.Content.ReadAsStringAsync(ct);
+                using JsonDocument doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("tag_name", out JsonElement tagEl))
+                {
+                    string? apiTag = tagEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(apiTag)) return apiTag.Trim();
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
     public static async Task<(bool Success, string Message)> EnsureKsudToolchainAsync(
         bool useChinaMirror,
         Action<int, long, long?>? onProgress,
@@ -313,11 +376,41 @@ internal static class EnvironmentManager
         Action<string>? log,
         CancellationToken ct)
     {
-        if (IsComponentInstalled(EnvComponentId.Ksud))
+        bool hasLocal = IsComponentInstalled(EnvComponentId.Ksud);
+        string? cachedTag = ReadCachedTag(KsudTagFilePath);
+
+        onStatus?.Invoke("正在检查 KernelSU (ksud) 最新版本...");
+        string? latestTag = await GetLatestKernelSuTagAsync(ct);
+
+        if (hasLocal)
         {
-            return (true, "ksud 修补引擎已就绪");
+            if (string.IsNullOrWhiteSpace(latestTag))
+            {
+                log?.Invoke($"[修补引擎] 无法联网检查 ksud 更新，使用本地缓存 ({cachedTag ?? "未知版本"})");
+                return (true, $"ksud 已就绪（本地缓存 {cachedTag ?? "未知"}）");
+            }
+            if (!string.IsNullOrWhiteSpace(cachedTag)
+                && string.Equals(cachedTag, latestTag, StringComparison.OrdinalIgnoreCase))
+            {
+                log?.Invoke($"[修补引擎] ksud 已是最新版本 ({latestTag})");
+                return (true, $"ksud 已是最新版 ({latestTag})");
+            }
+            log?.Invoke($"[修补引擎] 发现新版 KernelSU：{cachedTag ?? "旧版"} -> {latestTag}，正在自动更新 ksud...");
         }
-        return await DownloadKsudToolchainAsync(useChinaMirror, onProgress, onStatus, log, ct);
+
+        (bool ok, string msg) = await DownloadKsudToolchainAsync(useChinaMirror, onProgress, onStatus, log, ct);
+        if (ok)
+        {
+            return (true, msg);
+        }
+
+        if (hasLocal)
+        {
+            log?.Invoke($"[修补引擎] ksud 在线更新失败（{msg}），回退使用本地缓存 ({cachedTag ?? "未知版本"})");
+            return (true, $"更新失败，已使用本地缓存 ({cachedTag ?? "未知"})");
+        }
+
+        return (false, msg);
     }
 
     public static async Task<(bool Success, string Message)> DownloadKsudToolchainAsync(
@@ -387,11 +480,12 @@ internal static class EnvironmentManager
             return (false, $"ksuinit-aarch64 下载失败：{initErr}");
         }
 
+        WriteCachedTag(KsudTagFilePath, tag);
         onProgress?.Invoke(100, new FileInfo(Config.UserKsudPath).Length, null);
         return (true, $"已就绪 ({tag})");
     }
 
-    public static async Task<(bool Success, string LocalPath, string Message)> EnsureLkmModuleAsync(
+    public static async Task<(bool Success, string LocalPath, string Tag, string Message)> EnsureLkmModuleAsync(
         string kmi,
         bool useChinaMirror,
         Action<int, long, long?>? onProgress,
@@ -402,16 +496,33 @@ internal static class EnvironmentManager
         string cleanKmi = kmi.Trim();
         if (string.IsNullOrEmpty(cleanKmi))
         {
-            return (false, string.Empty, "未指定有效的内核 KMI 版本。");
+            return (false, string.Empty, string.Empty, "未指定有效的内核 KMI 版本。");
         }
 
         Directory.CreateDirectory(Config.UserKsudDir);
         string expectedFileName = $"lkm-aarch64-{cleanKmi}_kernelsu.ko";
         string destPath = Path.Combine(Config.UserKsudDir, expectedFileName);
-        if (File.Exists(destPath) && new FileInfo(destPath).Length > 50_000)
+        string tagPath = GetLkmTagFilePath(cleanKmi);
+        bool hasLocal = File.Exists(destPath) && new FileInfo(destPath).Length > 50_000;
+        string? cachedTag = ReadCachedTag(tagPath);
+
+        onStatus?.Invoke($"正在检查 {cleanKmi} LKM 模块最新版本...");
+        string? latestTag = await GetLatestKernelSuTagAsync(ct);
+
+        if (hasLocal)
         {
-            log?.Invoke($"[修补引擎] 命中本地 LKM 缓存：{destPath}");
-            return (true, destPath, $"已缓存 ({expectedFileName})");
+            if (string.IsNullOrWhiteSpace(latestTag))
+            {
+                log?.Invoke($"[修补引擎] 无法联网检查 LKM 更新，使用本地缓存：{destPath} ({cachedTag ?? "未知版本"})");
+                return (true, destPath, cachedTag ?? Config.KernelSuFallbackTag, $"已缓存 ({expectedFileName})");
+            }
+            if (!string.IsNullOrWhiteSpace(cachedTag)
+                && string.Equals(cachedTag, latestTag, StringComparison.OrdinalIgnoreCase))
+            {
+                log?.Invoke($"[修补引擎] LKM 模块已是最新版本 ({latestTag})：{destPath}");
+                return (true, destPath, latestTag, $"已是最新版 ({latestTag}: {expectedFileName})");
+            }
+            log?.Invoke($"[修补引擎] 发现新版 LKM ({cleanKmi})：{cachedTag ?? "旧版"} -> {latestTag}，正在自动更新...");
         }
 
         onStatus?.Invoke($"正在解析 {cleanKmi} 对应的 KernelSU LKM 模块...");
@@ -437,9 +548,19 @@ internal static class EnvironmentManager
             log,
             ct);
 
-        return ok
-            ? (true, destPath, $"已下载 ({tag}: {assetName})")
-            : (false, string.Empty, $"下载 LKM 模块 ({expectedFileName}) 失败：{err}");
+        if (ok)
+        {
+            WriteCachedTag(tagPath, tag);
+            return (true, destPath, tag, $"已更新 ({tag}: {assetName})");
+        }
+
+        if (hasLocal)
+        {
+            log?.Invoke($"[修补引擎] LKM 在线更新失败（{err}），回退使用本地缓存：{destPath}");
+            return (true, destPath, cachedTag ?? Config.KernelSuFallbackTag, $"更新失败，已使用本地缓存 ({cachedTag ?? "未知"})");
+        }
+
+        return (false, string.Empty, string.Empty, $"下载 LKM 模块 ({expectedFileName}) 失败：{err}");
     }
 
     private static async Task<(bool Success, string Message)> DownloadVioletAsync(

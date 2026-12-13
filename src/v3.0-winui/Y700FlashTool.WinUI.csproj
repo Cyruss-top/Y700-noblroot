@@ -17,10 +17,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
 
-    <Version>1.0.3</Version>
-    <AssemblyVersion>1.0.3.0</AssemblyVersion>
-    <FileVersion>1.0.3.0</FileVersion>
-    <Product>菠萝工具箱 V1.0.3</Product>
+    <Version>1.0.4</Version>
+    <AssemblyVersion>1.0.4.0</AssemblyVersion>
+    <FileVersion>1.0.4.0</FileVersion>
+    <Product>菠萝工具箱 V1.0.4</Product>
     <AssemblyTitle>菠萝工具箱</AssemblyTitle>
     <Company>菠萝味的鱼Z</Company>
     <Copyright>Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved</Copyright>

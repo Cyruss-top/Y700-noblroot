@@ -854,9 +854,24 @@ public sealed partial class MainWindow : Window
         else
         {
             string? defImg = Config.ResolveDefaultKsuImgPath(activeModel);
-            S4ValKsuImg.Text = !string.IsNullOrEmpty(defImg) && File.Exists(defImg)
-                ? $"默认内置（{Path.GetFileName(defImg)}，{new FileInfo(defImg).Length / 1024} KB，适用于五代 088）"
-                : $"无内置固定镜像 —— 请点击下方【从当前系统包自动提取并修补】";
+            bool hasPkgInit = _cachedOfficial != null && _cachedOfficial.IsValid
+                && !string.IsNullOrEmpty(_cachedOfficial.InitBootImgPath)
+                && File.Exists(_cachedOfficial.InitBootImgPath);
+            string kmiHint = !string.IsNullOrEmpty(_cachedOfficial?.DetectedKmi)
+                ? _cachedOfficial!.DetectedKmi
+                : ActiveProfile.DefaultKmi;
+            if (hasPkgInit)
+            {
+                S4ValKsuImg.Text = !string.IsNullOrEmpty(defImg) && File.Exists(defImg)
+                    ? $"默认：刷机时自动修补最新 KernelSU ({kmiHint}) · 离线兜底 {Path.GetFileName(defImg)}"
+                    : $"默认：刷机时自动修补最新 KernelSU ({kmiHint})";
+            }
+            else
+            {
+                S4ValKsuImg.Text = !string.IsNullOrEmpty(defImg) && File.Exists(defImg)
+                    ? $"默认：导入系统包后自动修补最新 KernelSU（兜底 {Path.GetFileName(defImg)}）"
+                    : "默认：需先在第 1 步导入系统包（自动提取并修补最新 KernelSU）";
+            }
         }
 
         string? efispPath = Config.ResolveEfispPath(activeModel);
@@ -1580,9 +1595,7 @@ public sealed partial class MainWindow : Window
         _settings.CustomKsuImgPath = null;
         Config.SaveSettings(_settings);
         UpdateStep4PayloadStatus();
-        AppendLog(ActiveProfile.HasRecommendedPackage
-            ? "[KSU 镜像] 已恢复五代默认内置镜像 y7005ksu.img。"
-            : "[KSU 镜像] 已清除自定义/修补镜像选择。");
+        AppendLog("[KSU 镜像] 已恢复默认：刷机时自动拉取并修补最新 KernelSU 内核。");
     }
 
     private async void OnAutoPatchKsuClick(object sender, RoutedEventArgs e)
@@ -1819,21 +1832,79 @@ public sealed partial class MainWindow : Window
         }
 
         string? customImg = _settings.CustomKsuImgPath;
-        if (string.IsNullOrWhiteSpace(customImg))
-        {
-            string? defaultImg = Config.ResolveDefaultKsuImgPath(ActiveModelId);
-            if (string.IsNullOrEmpty(defaultImg))
-            {
-                await ShowMessageAsync(
-                    "尚未准备 KSU Root 镜像",
-                    $"{ActiveProfile.DisplayName} 没有内置固定镜像。\n\n请先点击本页上方蓝色按钮【从当前系统包自动提取并修补 KSU 镜像】，或选择已修补好的 .img 文件。");
-                return;
-            }
-        }
-        else if (!File.Exists(customImg))
+        string? autoPatchedTag = null;
+        if (!string.IsNullOrWhiteSpace(customImg) && !File.Exists(customImg))
         {
             await ShowMessageAsync("自定义/修补镜像不存在", $"未找到 KSU 镜像：{customImg}");
             return;
+        }
+
+        if (string.IsNullOrWhiteSpace(customImg))
+        {
+            string? defaultImg = Config.ResolveDefaultKsuImgPath(ActiveModelId);
+            bool hasPkgInit = !string.IsNullOrEmpty(_cachedOfficial.InitBootImgPath) && File.Exists(_cachedOfficial.InitBootImgPath);
+
+            if (hasPkgInit)
+            {
+                string targetModelSnapForPatch = ActiveModelId;
+                OfficialPackageInfo pkgSnapForPatch = _cachedOfficial;
+                string kmiPref = GetSelectedKmiPreference();
+                string? adbKernel = (_cachedAdb != null && _cachedAdb.State == AdbConnState.Ready) ? _cachedAdb.KernelRelease : null;
+                bool useMirror = _settings.UseChinaMirror;
+
+                SetBusy(true, "正在准备最新 KernelSU 内核镜像...");
+                S4PatchProgressBar.Visibility = Visibility.Visible;
+                S4PatchProgressBar.Value = 0;
+                S4PatchStatusText.Text = "正在检查并拉取最新 KernelSU 修补官包 init_boot...";
+
+                AutoPatchResult patchRes = await CoreEngine.AutoPatchInitBootAsync(
+                    pkgSnapForPatch,
+                    targetModelSnapForPatch,
+                    kmiPref,
+                    adbKernel,
+                    useMirror,
+                    pct => DispatcherQueue.TryEnqueue(() => S4PatchProgressBar.Value = Math.Clamp(pct, 0, 100)),
+                    st => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        SetTopPill(st, isGood: false, isWarning: true);
+                        S4PatchStatusText.Text = st;
+                    }),
+                    AppendLog);
+
+                SetBusy(false, null);
+                S4PatchProgressBar.Visibility = Visibility.Collapsed;
+
+                if (patchRes.Success && !string.IsNullOrEmpty(patchRes.PatchedImgPath) && File.Exists(patchRes.PatchedImgPath))
+                {
+                    customImg = patchRes.PatchedImgPath;
+                    autoPatchedTag = string.IsNullOrWhiteSpace(patchRes.KernelSuTag) ? "最新版" : patchRes.KernelSuTag;
+                    S4PatchStatusText.Text = $"已就绪：{patchRes.Message}";
+                    SetTopPill($"已准备最新内核 ({autoPatchedTag})", isGood: true);
+                }
+                else if (!string.IsNullOrEmpty(defaultImg) && File.Exists(defaultImg))
+                {
+                    S4PatchStatusText.Text = "自动拉取最新内核失败：" + patchRes.Message;
+                    bool useFallback = await ShowConfirmAsync(
+                        "自动修补最新 KernelSU 失败",
+                        $"未能自动拉取或修补最新 KernelSU：\n{patchRes.Message}\n\n是否改用工具包内置的离线兜底镜像 {Path.GetFileName(defaultImg)} 继续刷入？",
+                        "使用内置兜底镜像继续");
+                    if (!useFallback) return;
+                    AppendLog($"[KSU 镜像] 自动修补最新内核失败，用户确认回退内置兜底镜像：{defaultImg}");
+                }
+                else
+                {
+                    S4PatchStatusText.Text = "自动修补失败：" + patchRes.Message;
+                    await ShowMessageAsync("自动修补最新 KernelSU 失败", patchRes.Message);
+                    return;
+                }
+            }
+            else if (string.IsNullOrEmpty(defaultImg))
+            {
+                await ShowMessageAsync(
+                    "尚未准备 KSU Root 镜像",
+                    $"{ActiveProfile.DisplayName} 没有内置固定镜像，且当前系统包缺少 init_boot.img。\n\n请选择包含 init_boot.img 的完整系统包，或手动选择已修补好的 .img 文件。");
+                return;
+            }
         }
 
         EdlPortInfo? selectedPort = S4CmbPort.SelectedItem as EdlPortInfo;
@@ -1866,8 +1937,10 @@ public sealed partial class MainWindow : Window
 
         string targetInitLabel = string.Equals(slotSuffix, "_b", StringComparison.OrdinalIgnoreCase) ? "init_boot_b" : "init_boot_a";
         string ksuDesc = string.IsNullOrWhiteSpace(customImg)
-            ? $"默认内置 {Path.GetFileName(Config.ResolveDefaultKsuImgPath(ActiveModelId))}"
-            : $"镜像 {Path.GetFileName(customImg)}";
+            ? $"离线兜底 {Path.GetFileName(Config.ResolveDefaultKsuImgPath(ActiveModelId))}"
+            : autoPatchedTag != null
+                ? $"最新 KernelSU {autoPatchedTag} ({Path.GetFileName(customImg)})"
+                : $"镜像 {Path.GetFileName(customImg)}";
 
         string confirmBody = needAutoEdl
             ? $"当前检测到 ADB 设备 ({ActiveModelId})，确认由电脑自动重启进入 9008 并写入 {targetInitLabel} ({ksuDesc}) 与 efisp？\n\n程序将从当前官方包 XML 动态匹配分区所在 LUN，确保安全写入。"

@@ -1,8 +1,8 @@
 ﻿[Setup]
 AppId={{7D9B4E21-5F2B-4B9E-8C24-9A088323F003}
 AppName=菠萝工具箱
-AppVersion=1.0.3
-AppVerName=菠萝工具箱 V1.0.3
+AppVersion=1.0.4
+AppVerName=菠萝工具箱 V1.0.4
 AppPublisher=菠萝味的鱼Z
 AppPublisherURL=https://github.com/Cyruss-top/Y700-noblroot
 AppSupportURL=https://github.com/Cyruss-top/Y700-noblroot
@@ -21,7 +21,7 @@ WizardStyle=modern
 SetupIconFile=..\src\v3.0-winui\app.ico
 UninstallDisplayIcon={app}\Y700FlashTool.exe
 OutputDir=..\dist
-OutputBaseFilename=菠萝工具箱_V1.0.3_Setup
+OutputBaseFilename=菠萝工具箱_V1.0.4_Setup
 
 [Languages]
 Name: "chinesesimp"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"

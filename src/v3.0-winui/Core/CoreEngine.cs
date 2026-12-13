@@ -1544,8 +1544,8 @@ internal static class CoreEngine
         }
 
         onProgress?.Invoke(35);
-        onStatus?.Invoke($"正在检查/下载 {resolvedKmi} LKM 内核模块...");
-        (bool lkmOk, string lkmPath, string lkmMsg) = await EnvironmentManager.EnsureLkmModuleAsync(
+        onStatus?.Invoke($"正在检查/下载 {resolvedKmi} 最新 LKM 内核模块...");
+        (bool lkmOk, string lkmPath, string lkmTag, string lkmMsg) = await EnvironmentManager.EnsureLkmModuleAsync(
             resolvedKmi,
             useChinaMirror,
             (pct, _, _) => onProgress?.Invoke(35 + (int)(pct * 0.35)),
@@ -1557,15 +1557,32 @@ internal static class CoreEngine
             return new AutoPatchResult { Success = false, Message = lkmMsg };
         }
 
-        onProgress?.Invoke(75);
-        onStatus?.Invoke($"正在调用 ksud 修补 init_boot ({resolvedKmi})...");
-
         Directory.CreateDirectory(Config.PatchedCacheDir);
         string safePkgName = Regex.Replace(pkg.PackageName, @"[^\w\.-]+", "_").Trim('_');
         if (string.IsNullOrEmpty(safePkgName)) safePkgName = "stock";
         if (safePkgName.Length > 40) safePkgName = safePkgName[..40];
-        string outFileName = $"{targetModel}_{safePkgName}_{resolvedKmi}_ksu.img";
+        string safeTag = Regex.Replace(string.IsNullOrWhiteSpace(lkmTag) ? "latest" : lkmTag, @"[^\w\.-]+", "_").Trim('_');
+        string outFileName = $"{targetModel}_{safePkgName}_{resolvedKmi}_{safeTag}_ksu.img";
         string outFilePath = Path.Combine(Config.PatchedCacheDir, outFileName);
+
+        if (File.Exists(outFilePath) && new FileInfo(outFilePath).Length > 100_000)
+        {
+            FileInfo cachedInfo = new(outFilePath);
+            onProgress?.Invoke(100);
+            log?.Invoke($"[自动修补] 命中最新版本缓存：{outFilePath}（{cachedInfo.Length / 1024} KB, KernelSU={lkmTag}, KMI={resolvedKmi}）");
+            return new AutoPatchResult
+            {
+                Success = true,
+                PatchedImgPath = outFilePath,
+                Kmi = resolvedKmi,
+                KernelSuTag = lkmTag,
+                SourceInitBootPath = pkg.InitBootImgPath,
+                Message = $"已就绪最新版 KernelSU {lkmTag}！KMI={resolvedKmi}（{kmiOrigin}），大小 {cachedInfo.Length / 1024} KB。"
+            };
+        }
+
+        onProgress?.Invoke(75);
+        onStatus?.Invoke($"正在调用 ksud 修补 init_boot ({resolvedKmi}, {lkmTag})...");
         try { if (File.Exists(outFilePath)) File.Delete(outFilePath); } catch { }
 
         string ksudArgs = $"boot-patch --boot \"{pkg.InitBootImgPath}\" --module \"{lkmPath}\" --init \"{Config.UserKsuInitPath}\" --kmi {resolvedKmi} --out \"{Config.PatchedCacheDir}\" --out-name \"{outFileName}\"";
@@ -1583,6 +1600,7 @@ internal static class CoreEngine
             {
                 Success = false,
                 Kmi = resolvedKmi,
+                KernelSuTag = lkmTag,
                 SourceInitBootPath = pkg.InitBootImgPath,
                 Message = $"ksud 修补失败（rc={rc}），请展开底部详细日志查看输出。"
             };
@@ -1595,20 +1613,22 @@ internal static class CoreEngine
             {
                 Success = false,
                 Kmi = resolvedKmi,
+                KernelSuTag = lkmTag,
                 SourceInitBootPath = pkg.InitBootImgPath,
                 Message = "ksud 输出镜像为空文件。"
             };
         }
 
         onProgress?.Invoke(100);
-        log?.Invoke($"[自动修补成功] 输出：{outFilePath}（{patchedInfo.Length / 1024} KB, KMI={resolvedKmi}）");
+        log?.Invoke($"[自动修补成功] 输出：{outFilePath}（{patchedInfo.Length / 1024} KB, KernelSU={lkmTag}, KMI={resolvedKmi}）");
         return new AutoPatchResult
         {
             Success = true,
             PatchedImgPath = outFilePath,
             Kmi = resolvedKmi,
+            KernelSuTag = lkmTag,
             SourceInitBootPath = pkg.InitBootImgPath,
-            Message = $"自动修补成功！KMI={resolvedKmi}（{kmiOrigin}），大小 {patchedInfo.Length / 1024} KB。"
+            Message = $"自动修补成功！KernelSU {lkmTag} · KMI={resolvedKmi}（{kmiOrigin}），大小 {patchedInfo.Length / 1024} KB。"
         };
     }
 
