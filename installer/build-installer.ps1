@@ -65,7 +65,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }
 
-$setupExe = Join-Path $distDir "菠萝工具箱_V1.0.3_Setup.exe"
+$setupExe = Join-Path $distDir "菠萝工具箱_V1.0.4_Setup.exe"
 if (-not (Test-Path $setupExe)) {
     throw "Expected output installer not found: $setupExe"
 }
