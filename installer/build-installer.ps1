@@ -36,6 +36,13 @@ foreach ($name in @("00_下载说明_先看我.txt", "088_download.url", "088_�
     }
 }
 
+$srcModules = Join-Path $kitRoot "05_modules"
+if (Test-Path $srcModules) {
+    $dstModules = Join-Path $stageApp "05_modules"
+    New-Item -ItemType Directory -Force -Path $dstModules | Out-Null
+    Copy-Item -Force -Recurse (Join-Path $srcModules "*") $dstModules
+}
+
 Write-Host "=== [3.5/4] Stripping non-zh-CN locale MUI folders ==="
 Get-ChildItem -Path $stageApp -Directory | Where-Object {
     $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $_.Name -ne 'zh-CN'
@@ -65,7 +72,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe failed with exit code $LASTEXITCODE"
 }
 
-$setupExe = Join-Path $distDir "菠萝工具箱_V1.0.4_Setup.exe"
+$setupExe = Join-Path $distDir "菠萝工具箱_V1.0.5_Setup.exe"
 if (-not (Test-Path $setupExe)) {
     throw "Expected output installer not found: $setupExe"
 }

@@ -7,7 +7,7 @@ internal static class Config
 {
     // === 品牌与版本配置（如需二次修改，直接调整以下常量） ===
     public const string AppTitle = "菠萝工具箱";
-    public const string Version = "1.0.4";
+    public const string Version = "1.0.5";
     public const string Author = "菠萝味的鱼Z";
     public const string Slogan = "真正的一键自动化刷机Root工具";
     public const string Copyright = "Copyright (C) 2026 菠萝味的鱼Z  All Rights Reserved";
@@ -132,6 +132,23 @@ internal static class Config
     public static string RootFilesDir => Path.Combine(KitDir, "02_root_files");
     public static string OfficialDir => Path.Combine(KitDir, "03_088_official");
     public static string ToolsDir => Path.Combine(KitDir, "04_tools");
+    public static string ModulesDir => Path.Combine(KitDir, "05_modules");
+    public const string BatchUninstallerModuleFileName = "pineapple_y700_batch_uninstaller.zip";
+    public const string BatchUninstallerModuleFriendlyName = "菠萝Y700批量卸载_v1.0.1.zip";
+
+    public static string BatchUninstallerModulePath
+    {
+        get
+        {
+            string bundled = Path.Combine(ModulesDir, BatchUninstallerModuleFileName);
+            if (File.Exists(bundled)) return bundled;
+
+            string distChinese = Path.Combine(KitDir, "dist", "菠萝Y700批量卸载_KSU模块_v1.0.1.zip");
+            if (File.Exists(distChinese)) return distChinese;
+
+            return bundled;
+        }
+    }
     public static string UserToolsDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Y700FlashTool",

@@ -67,6 +67,14 @@ internal sealed class KsuApkInstallResult
     public string Message { get; set; } = string.Empty;
 }
 
+internal sealed class KsuModuleInstallResult
+{
+    public bool Success { get; set; }
+    public bool InstalledDirectly { get; set; }
+    public bool PushedToDownload { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
+
 internal enum AdbConnState
 {
     None,

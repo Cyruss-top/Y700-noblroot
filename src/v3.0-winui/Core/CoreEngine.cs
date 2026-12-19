@@ -988,6 +988,152 @@ internal static class CoreEngine
         };
     }
 
+    public static KsuModuleInstallResult InstallKsuModule(
+        string moduleZipPath,
+        string friendlyRemoteName,
+        bool pushOnly,
+        Action<string>? onStatus,
+        Action<string>? log)
+    {
+        if (!File.Exists(Config.AdbPath))
+        {
+            return new KsuModuleInstallResult
+            {
+                Success = false,
+                Message = "未安装 ADB 运行环境，请先点击右上角【环境管理】下载安装 ADB。"
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(moduleZipPath) || !File.Exists(moduleZipPath))
+        {
+            return new KsuModuleInstallResult
+            {
+                Success = false,
+                Message = $"未找到模块安装包：{moduleZipPath}"
+            };
+        }
+
+        AdbDeviceInfo adb = QueryAdbDevice(includeRootChecks: false);
+        if (adb.State != AdbConnState.Ready)
+        {
+            string msg = adb.State switch
+            {
+                AdbConnState.Unauthorized => "检测到未授权 ADB 设备，请在平板弹窗点击【允许 USB 调试】后重试。",
+                AdbConnState.Offline => "ADB 状态为 offline，请重新插拔数据线后重试。",
+                AdbConnState.Multiple => "检测到多台 ADB 设备，请断开多余设备后重试。",
+                _ => "未检测到已授权的 ADB 设备，请确保平板已开机并开启 USB 调试。"
+            };
+            return new KsuModuleInstallResult { Success = false, Message = msg };
+        }
+
+        string safeRemoteName = string.IsNullOrWhiteSpace(friendlyRemoteName)
+            ? Path.GetFileName(moduleZipPath)
+            : friendlyRemoteName.Trim();
+        string downloadRemotePath = $"/sdcard/Download/{safeRemoteName}";
+
+        KsuModuleInstallResult PushToDownload(string prefixNote)
+        {
+            onStatus?.Invoke($"正在推送模块到平板 Download/{safeRemoteName} ...");
+            log?.Invoke($"[模块] 正在推送到平板：{downloadRemotePath}");
+            int pushRc = RunStreamingProcess(Config.AdbPath, $"push \"{moduleZipPath}\" \"{downloadRemotePath}\"", Config.KitDir, line =>
+            {
+                if (!string.IsNullOrWhiteSpace(line)) log?.Invoke("[adb] " + line);
+            });
+
+            if (pushRc == 0)
+            {
+                return new KsuModuleInstallResult
+                {
+                    Success = true,
+                    PushedToDownload = true,
+                    Message = $"{prefixNote}已将模块推送至平板 Download/{safeRemoteName}。请打开 KernelSU 管理器 → 模块 → 安装，选中该 zip 刷入并重启即可。"
+                };
+            }
+
+            return new KsuModuleInstallResult
+            {
+                Success = false,
+                Message = $"推送模块到平板失败（rc={pushRc}），请展开底部日志排查。"
+            };
+        }
+
+        if (pushOnly)
+        {
+            return PushToDownload(string.Empty);
+        }
+
+        onStatus?.Invoke("正在检查 ADB Shell Root 权限...");
+        string suId = RunSimpleAdb("shell su -c id", 5000).Trim();
+        if (!suId.Contains("uid=0", StringComparison.OrdinalIgnoreCase))
+        {
+            log?.Invoke("[模块] ADB Shell 未获得 Root 授权，自动降级为推送至 /sdcard/Download/。");
+            return PushToDownload("当前 ADB Shell 未获得 Root 授权（可在 KSU 管理器 → 超级用户中给 Shell 授权后再点一键直装），");
+        }
+
+        const string tmpRemote = "/data/local/tmp/pineapple_mod.zip";
+        onStatus?.Invoke("正在上传模块到临时目录...");
+        log?.Invoke($"[模块] 检测到 Root Shell ({suId})，上传模块至 {tmpRemote} ...");
+        int tmpPushRc = RunStreamingProcess(Config.AdbPath, $"push \"{moduleZipPath}\" \"{tmpRemote}\"", Config.KitDir, line =>
+        {
+            if (!string.IsNullOrWhiteSpace(line)) log?.Invoke("[adb] " + line);
+        });
+
+        if (tmpPushRc != 0)
+        {
+            return PushToDownload("上传临时目录失败，");
+        }
+
+        try
+        {
+            onStatus?.Invoke("正在通过 ksud 直接刷入 KernelSU 模块...");
+            log?.Invoke($"[模块] 执行 ksud module install {tmpRemote} ...");
+            StringBuilder installOut = new();
+            int installRc = RunStreamingProcess(
+                Config.AdbPath,
+                $"shell su -c \"/data/adb/ksud module install {tmpRemote}\"",
+                Config.KitDir,
+                line =>
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        installOut.AppendLine(line);
+                        log?.Invoke("[ksud] " + line);
+                    }
+                });
+
+            string outText = installOut.ToString();
+            bool hasFatal = outText.IndexOf("Error", StringComparison.OrdinalIgnoreCase) >= 0
+                || outText.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (installRc == 0 && !hasFatal)
+            {
+                return new KsuModuleInstallResult
+                {
+                    Success = true,
+                    InstalledDirectly = true,
+                    Message = "模块已通过 KernelSU 直接安装成功！重启平板后在 KernelSU 管理器 → 模块页点击【打开】即可使用。"
+                };
+            }
+
+            log?.Invoke($"[模块] ksud 直装未成功（rc={installRc}），回退推送至 Download 目录。");
+            return PushToDownload($"ksud 直装未成功（rc={installRc}），");
+        }
+        finally
+        {
+            RunSimpleAdb($"shell rm -f {tmpRemote}", 5000);
+        }
+    }
+
+    public static bool RebootDevice(Action<string>? log)
+    {
+        log?.Invoke("[ADB] 正在发送 adb reboot 重启平板...");
+        int rc = RunStreamingProcess(Config.AdbPath, "reboot", Config.KitDir, line =>
+        {
+            if (!string.IsNullOrWhiteSpace(line)) log?.Invoke("[adb] " + line);
+        });
+        return rc == 0;
+    }
+
     private static string RunSimpleAdb(string args, int timeoutMs)
     {
         try

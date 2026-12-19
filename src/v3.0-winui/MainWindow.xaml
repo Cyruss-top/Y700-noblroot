@@ -35,7 +35,7 @@
                     VerticalAlignment="Center">
                     <TextBlock
                         x:Name="TxtVersionBadge"
-                        Text="V1.0.4"
+                        Text="V1.0.5"
                         FontSize="11"
                         FontWeight="SemiBold"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -172,6 +172,12 @@
                             </InfoBadge.IconSource>
                         </InfoBadge>
                     </NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
+                <NavigationViewItemSeparator />
+                <NavigationViewItem x:Name="NavModules" Tag="modules" Content="推荐模块">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE74C;" />
+                    </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
@@ -614,6 +620,76 @@
                             Severity="Warning"
                             Title="Root 后必须遵守的 3 条规矩"
                             Message="1) 立刻关闭【设置 - 系统更新】中的自动下载/安装（OTA 会覆盖 init_boot 丢 Root）。&#x0a;2) 不要再次刷官方整包。&#x0a;3) 不要在系统内恢复出厂设置（会清空 /data/adb 配置与模块）。" />
+                    </StackPanel>
+
+                    <!-- Page Modules: 推荐模块 -->
+                    <StackPanel x:Name="PageModules" Spacing="14" Visibility="Collapsed">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="推荐 KernelSU 模块" Style="{StaticResource PageTitleStyle}" />
+                            <TextBlock Text="内置经 Y700 适配的实用 KernelSU 模块；平板开机并开启 USB 调试后可一键直装（若 Shell 未授 Root 则自动推送到 Download 目录）。" Style="{StaticResource CaptionSecondaryStyle}" />
+                        </StackPanel>
+
+                        <InfoBar
+                            x:Name="ModInfoBar"
+                            IsOpen="True"
+                            IsClosable="False"
+                            Severity="Informational"
+                            Title="等待安装模块"
+                            Message="请确保平板已刷入 KernelSU Root、开机进入桌面并开启 USB 调试。" />
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="菠萝Y700批量卸载" Style="{StaticResource SectionTitleStyle}" />
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                            <TextBlock Text="v1.0.1 · WebUI" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="ModValBatchPath" Grid.Column="1" Text="内置就绪" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+
+                                <TextBlock
+                                    Text="解决联想 Y700 系统无法批量删除软件的痛点：在 KernelSU 管理器模块页点击【打开】即可进入可视化勾选界面，支持第三方应用静默彻底卸载、系统预装无损卸载与已卸预装一键恢复，零额外桌面图标占用。"
+                                    TextWrapping="Wrap"
+                                    Style="{StaticResource CaptionSecondaryStyle}" />
+
+                                <TextBlock
+                                    Text="已内置核心系统保护名单（拦截 systemui / settings / kernelsu 等），并实时同步 PackageManager，杜绝已卸载应用残留显示。"
+                                    TextWrapping="Wrap"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                    <Button
+                                        x:Name="ModBtnInstallBatchUninstall"
+                                        Style="{ThemeResource AccentButtonStyle}"
+                                        Content="一键安装到平板"
+                                        Padding="16,9"
+                                        Click="OnInstallBatchUninstallerModuleClick" />
+                                    <Button
+                                        x:Name="ModBtnPushBatchUninstall"
+                                        Content="仅推送 zip 到 Download"
+                                        Padding="14,9"
+                                        Click="OnPushBatchUninstallerModuleClick" />
+                                    <Button
+                                        Content="打开模块目录"
+                                        Padding="14,9"
+                                        Click="OnOpenModulesDirClick" />
+                                </StackPanel>
+
+                                <ProgressBar x:Name="ModProgressBar" IsIndeterminate="True" Visibility="Collapsed" />
+                                <TextBlock
+                                    x:Name="ModStatusText"
+                                    Text="安装方式：若 ADB Shell 已获 Root 授权将直接调用 ksud 刷入并提示重启；否则自动推送 zip 到平板 Download 目录供 KSU 管理器手动选择。"
+                                    Style="{StaticResource CaptionSecondaryStyle}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Page Help: 教程与救砖 -->

@@ -305,6 +305,7 @@ public sealed partial class MainWindow : Window
         PageStep3.Visibility = tag == "step3" ? Visibility.Visible : Visibility.Collapsed;
         PageStep4.Visibility = tag == "step4" ? Visibility.Visible : Visibility.Collapsed;
         PageStep5.Visibility = tag == "step5" ? Visibility.Visible : Visibility.Collapsed;
+        PageModules.Visibility = tag == "modules" ? Visibility.Visible : Visibility.Collapsed;
         PageHelp.Visibility = tag == "help" ? Visibility.Visible : Visibility.Collapsed;
         PageAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -318,6 +319,7 @@ public sealed partial class MainWindow : Window
                 "step3" => PageStep3,
                 "step4" => PageStep4,
                 "step5" => PageStep5,
+                "modules" => PageModules,
                 "help" => PageHelp,
                 "about" => PageAbout,
                 _ => null
@@ -369,6 +371,8 @@ public sealed partial class MainWindow : Window
         S4BtnRestoreStock.IsEnabled = !busy;
         S5BtnVerify.IsEnabled = !busy;
         S5BtnInstallKsu.IsEnabled = !busy;
+        ModBtnInstallBatchUninstall.IsEnabled = !busy;
+        ModBtnPushBatchUninstall.IsEnabled = !busy;
 
         if (!string.IsNullOrEmpty(pillText))
         {
@@ -828,6 +832,20 @@ public sealed partial class MainWindow : Window
         else if (_currentNavTag == "step4")
         {
             UpdatePortCombo(S4CmbPort, S4InfoBar, _cachedPorts, "Root");
+        }
+        else if (_currentNavTag == "modules")
+        {
+            string modPath = Config.BatchUninstallerModulePath;
+            bool exists = File.Exists(modPath);
+            ModValBatchPath.Text = exists
+                ? $"已就绪（{new FileInfo(modPath).Length / 1024.0:F1} KB）"
+                : "缺失模块包";
+            ModInfoBar.Severity = exists ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
+            ModInfoBar.Title = exists ? "推荐模块已就绪" : "未找到内置模块安装包";
+            ModInfoBar.Message = exists
+                ? "请确认平板已刷入 KernelSU Root、开机进入桌面并开启 USB 调试，然后点击【一键安装到平板】。"
+                : $"缺失文件：{modPath}";
+            SetTopPill(exists ? "推荐模块已就绪" : "缺少模块文件", isGood: exists, isWarning: !exists);
         }
 
         UpdateBadges();
@@ -2139,6 +2157,101 @@ public sealed partial class MainWindow : Window
                         : res.Message);
             });
         });
+    }
+
+    private async void OnInstallBatchUninstallerModuleClick(object sender, RoutedEventArgs e)
+    {
+        await RunBatchUninstallerModuleActionAsync(pushOnly: false);
+    }
+
+    private async void OnPushBatchUninstallerModuleClick(object sender, RoutedEventArgs e)
+    {
+        await RunBatchUninstallerModuleActionAsync(pushOnly: true);
+    }
+
+    private async Task RunBatchUninstallerModuleActionAsync(bool pushOnly)
+    {
+        if (!EnvironmentManager.IsComponentInstalled(EnvComponentId.Adb))
+        {
+            bool ready = await EnsureEnvComponentReadyAsync(
+                EnvComponentId.Adb,
+                "尚未安装 ADB 必选组件",
+                "安装或推送 KernelSU 模块需要先安装 ADB 组件，是否立即打开【环境管理】下载？");
+            if (!ready) return;
+        }
+
+        string modulePath = Config.BatchUninstallerModulePath;
+        if (!File.Exists(modulePath))
+        {
+            await ShowMessageAsync("未找到模块包", $"未找到菠萝Y700批量卸载模块文件：\n{modulePath}");
+            return;
+        }
+
+        SetBusy(true, pushOnly ? "正在推送模块到平板..." : "正在安装菠萝Y700批量卸载模块...");
+        ModProgressBar.Visibility = Visibility.Visible;
+        ModStatusText.Text = pushOnly ? "正在推送模块到平板 Download 目录..." : "正在检测 ADB 与 Root 权限并安装模块...";
+
+        _ = Task.Run(() =>
+        {
+            KsuModuleInstallResult res = CoreEngine.InstallKsuModule(
+                modulePath,
+                Config.BatchUninstallerModuleFriendlyName,
+                pushOnly,
+                st => DispatcherQueue.TryEnqueue(() =>
+                {
+                    SetTopPill(st, isGood: false, isWarning: true);
+                    ModStatusText.Text = st;
+                }),
+                AppendLog);
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                SetBusy(false, null);
+                ModProgressBar.Visibility = Visibility.Collapsed;
+                ModStatusText.Text = res.Message;
+                ModInfoBar.Severity = res.Success ? InfoBarSeverity.Success : InfoBarSeverity.Error;
+                ModInfoBar.Title = res.Success
+                    ? (res.InstalledDirectly ? "模块直装成功（重启后生效）" : "模块已推送至平板 Download")
+                    : "模块操作失败";
+                ModInfoBar.Message = res.Message;
+                SetTopPill(res.Success ? "模块操作完成" : "模块操作失败", isGood: res.Success, isWarning: !res.Success);
+
+                if (res.Success && res.InstalledDirectly)
+                {
+                    bool rebootNow = await ShowConfirmAsync(
+                        "安装成功 · 是否立即重启？",
+                        $"{res.Message}\n\n是否现在通过 ADB 立即重启平板让模块生效？",
+                        "立即重启平板");
+                    if (rebootNow)
+                    {
+                        bool rbOk = await Task.Run(() => CoreEngine.RebootDevice(AppendLog));
+                        AppendLog(rbOk ? "[模块] 已发送重启指令。" : "[模块] 重启指令发送失败，请手动重启平板。");
+                    }
+                }
+                else
+                {
+                    await ShowMessageAsync(
+                        res.Success ? "推送完成" : "操作失败",
+                        res.Message);
+                }
+            });
+        });
+    }
+
+    private async void OnOpenModulesDirClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string targetDir = Directory.Exists(Config.ModulesDir)
+                ? Config.ModulesDir
+                : Path.Combine(Config.KitDir, "dist");
+            Directory.CreateDirectory(targetDir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{targetDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync("打开失败", ex.Message);
+        }
     }
 
     private async void OnOpenVioletClick(object sender, RoutedEventArgs e)

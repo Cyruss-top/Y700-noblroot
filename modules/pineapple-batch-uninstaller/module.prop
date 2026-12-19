@@ -1,0 +1,6 @@
+id=pineapple_batch_uninstaller
+name=菠萝Y700批量卸载
+version=v1.0.1
+versionCode=101
+author=菠萝味的鱼Z
+description=配合菠萝工具箱使用的 KernelSU WebUI 批量卸载模块：支持勾选批量静默卸载第三方应用、无损卸载/恢复系统预装软件，零额外安装占用。

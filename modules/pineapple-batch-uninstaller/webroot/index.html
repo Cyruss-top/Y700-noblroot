@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>菠萝Y700批量卸载</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --card-hover: #f8fafc;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #0067c0;
+      --accent-soft: rgba(0, 103, 192, 0.12);
+      --danger: #d13438;
+      --danger-soft: rgba(209, 52, 56, 0.12);
+      --success: #107c10;
+      --success-soft: rgba(16, 124, 16, 0.12);
+      --warn: #ca5010;
+      --warn-soft: rgba(202, 80, 16, 0.14);
+      --shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --card: #1b1e24;
+        --card-hover: #22262e;
+        --text: #f3f4f6;
+        --muted: #9ca3af;
+        --border: #2b303a;
+        --accent: #60cdff;
+        --accent-soft: rgba(96, 205, 255, 0.15);
+        --danger: #ff6b6e;
+        --danger-soft: rgba(255, 107, 110, 0.16);
+        --success: #6ccb5f;
+        --success-soft: rgba(108, 203, 95, 0.16);
+        --warn: #ffaa44;
+        --warn-soft: rgba(255, 170, 68, 0.16);
+        --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .app {
+      max-width: 960px;
+      margin: 0 auto;
+      padding-bottom: 92px;
+    }
+
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--bg);
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .title-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .icon-btn:active { opacity: 0.75; }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 8px 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: 0.15s ease;
+    }
+
+    .tab.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .tab.active { color: #0a141d; }
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+
+    .subbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px 4px;
+      font-size: 12.5px;
+      color: var(--muted);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .quick-actions { display: flex; gap: 6px; }
+    .mini-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .list {
+      padding: 6px 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 8px;
+    }
+
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 10px 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .item.selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .item.locked {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .chk {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 2px solid var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+
+    .item.selected .chk {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    @media (prefers-color-scheme: dark) {
+      .item.selected .chk { color: #0a141d; }
+    }
+
+    .app-icon-wrap {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: var(--accent-soft);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .app-icon {
+      width: 38px;
+      height: 38px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .app-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .app-name {
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .app-pkg {
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+
+    .tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      font-weight: 600;
+    }
+    .tag-lock { background: var(--danger-soft); color: var(--danger); }
+    .tag-warn { background: var(--warn-soft); color: var(--warn); }
+    .tag-ver { background: rgba(128, 128, 128, 0.14); color: var(--muted); }
+
+    .bottom-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 25;
+      background: var(--card);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+    }
+
+    .bottom-info {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .bottom-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+
+    .btn-primary {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #ffffff;
+      background: var(--danger);
+      flex-shrink: 0;
+    }
+    .btn-primary.restore { background: var(--success); }
+    .btn-primary:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .empty {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--muted);
+    }
+
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.52);
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-mask.open { display: flex; }
+
+    .modal {
+      width: 100%;
+      max-width: 460px;
+      max-height: 82vh;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .modal-title { font-size: 16px; font-weight: 700; }
+    .modal-body {
+      overflow-y: auto;
+      font-size: 13px;
+      color: var(--muted);
+      max-height: 46vh;
+    }
+
+    .log-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 220px;
+      overflow-y: auto;
+      color: var(--text);
+    }
+
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.15s ease;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title-row">
+        <div class="title-main">
+          <span>🍍 菠萝Y700批量卸载</span>
+          <span class="badge" id="envBadge">KSU Root</span>
+        </div>
+        <button class="icon-btn" id="btnRefresh">刷新列表</button>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="user">第三方应用</button>
+        <button class="tab" data-tab="system">系统预装</button>
+        <button class="tab" data-tab="removed">已卸预装</button>
+      </div>
+
+      <div class="toolbar">
+        <input class="search-input" id="searchInput" type="search" placeholder="搜索应用名称或包名（如 baidu / zui / douyin）..." />
+      </div>
+    </div>
+
+    <div class="subbar">
+      <span id="summaryText">正在加载应用列表...</span>
+      <div class="quick-actions">
+        <button class="mini-btn" id="btnSelectFiltered">全选当前</button>
+        <button class="mini-btn" id="btnInvertFiltered">反选</button>
+        <button class="mini-btn" id="btnClearSel">清空</button>
+      </div>
+    </div>
+
+    <div class="list" id="appList"></div>
+  </div>
+
+  <div class="bottom-bar">
+    <div class="bottom-info">
+      <div id="selCountText">已选 0 个应用</div>
+      <div class="bottom-sub" id="modeHintText">第三方应用将执行彻底静默卸载</div>
+    </div>
+    <button class="btn-primary" id="btnRunAction" disabled>一键批量卸载</button>
+  </div>
+
+  <div class="modal-mask" id="modalMask">
+    <div class="modal">
+      <div class="modal-title" id="modalTitle">确认操作</div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="progress-track" id="progressTrack" style="display:none">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="log-box" id="modalLog" style="display:none"></div>
+      <div class="modal-actions" id="modalActions"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const PROTECTED_PACKAGES = new Set([
+        "android",
+        "com.android.systemui",
+        "com.android.settings",
+        "com.android.shell",
+        "com.android.providers.settings",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.webview",
+        "com.google.android.webview",
+        "com.google.android.gms",
+        "com.android.phone",
+        "com.android.server.telecom",
+        "com.android.bluetooth",
+        "com.android.networkstack",
+        "me.weishu.kernelsu",
+        "com.rifsxd.ksunext"
+      ]);
+
+      const WARN_PATTERNS = [
+        "launcher",
+        "inputmethod",
+        "ime",
+        "keyboard",
+        "lenovo.ue",
+        "zui.desk"
+      ];
+
+      const state = {
+        tab: "user",
+        search: "",
+        userId: "0",
+        apps: [],
+        selected: new Set(),
+        loading: false,
+        running: false,
+        cbSeq: 0
+      };
+
+      const el = {
+        envBadge: document.getElementById("envBadge"),
+        btnRefresh: document.getElementById("btnRefresh"),
+        tabs: Array.from(document.querySelectorAll(".tab")),
+        searchInput: document.getElementById("searchInput"),
+        summaryText: document.getElementById("summaryText"),
+        appList: document.getElementById("appList"),
+        btnSelectFiltered: document.getElementById("btnSelectFiltered"),
+        btnInvertFiltered: document.getElementById("btnInvertFiltered"),
+        btnClearSel: document.getElementById("btnClearSel"),
+        selCountText: document.getElementById("selCountText"),
+        modeHintText: document.getElementById("modeHintText"),
+        btnRunAction: document.getElementById("btnRunAction"),
+        modalMask: document.getElementById("modalMask"),
+        modalTitle: document.getElementById("modalTitle"),
+        modalBody: document.getElementById("modalBody"),
+        progressTrack: document.getElementById("progressTrack"),
+        progressFill: document.getElementById("progressFill"),
+        modalLog: document.getElementById("modalLog"),
+        modalActions: document.getElementById("modalActions")
+      };
+
+      function hasKsuBridge() {
+        return typeof window.ksu !== "undefined" && typeof window.ksu.exec === "function";
+      }
+
+      function ksuExec(command, options = {}) {
+        if (!hasKsuBridge()) {
+          return Promise.resolve({ errno: 1, stdout: "", stderr: "未检测到 KernelSU WebUI 环境" });
+        }
+        return new Promise((resolve) => {
+          const cbName = `_ksu_exec_cb_${Date.now()}_${state.cbSeq++}`;
+          window[cbName] = (errno, stdout, stderr) => {
+            delete window[cbName];
+            resolve({
+              errno: Number(errno),
+              stdout: String(stdout || ""),
+              stderr: String(stderr || "")
+            });
+          };
+          try {
+            window.ksu.exec(command, JSON.stringify(options), cbName);
+          } catch (err) {
+            delete window[cbName];
+            resolve({ errno: 1, stdout: "", stderr: String(err) });
+          }
+        });
+      }
+
+      function ksuGetPackagesInfo(pkgs) {
+        if (!pkgs || pkgs.length === 0) return [];
+        const results = [];
+        const chunkSize = 80;
+        const apiFn = typeof window.ksu?.getPackagesInfo === "function"
+          ? (arg) => window.ksu.getPackagesInfo(arg)
+          : (typeof window.ksu?.pm === "function" ? (arg) => window.ksu.pm().getPackagesInfo(arg) : null);
+
+        if (!apiFn) return [];
+        for (let i = 0; i < pkgs.length; i += chunkSize) {
+          const slice = pkgs.slice(i, i + chunkSize);
+          try {
+            const parsed = JSON.parse(apiFn(JSON.stringify(slice)));
+            if (Array.isArray(parsed)) {
+              for (const item of parsed) results.push(item);
+            }
+          } catch (e) {
+          }
+        }
+        return results;
+      }
+
+      async function getCurrentUserId() {
+        try {
+          const res = await ksuExec("am get-current-user");
+          const raw = res.stdout.trim();
+          if (/^\d+$/.test(raw)) return raw;
+        } catch (e) {
+        }
+        return "0";
+      }
+
+      async function queryLivePackages(userId, args) {
+        const cmd1 = `cmd package list packages --user ${userId} ${args}`;
+        const res1 = await ksuExec(cmd1);
+        const list1 = parsePmList(res1.stdout);
+        const errCheck = `${res1.stdout}\n${res1.stderr}`;
+        if (res1.errno === 0 && !/error|exception|failure|unknown/i.test(errCheck)) {
+          return list1;
+        }
+        const cmd2 = `pm list packages --user ${userId} ${args}`;
+        const res2 = await ksuExec(cmd2);
+        return parsePmList(res2.stdout);
+      }
+
+      function isCmdSuccess(res) {
+        const out = `${res.stdout}\n${res.stderr}`.trim().toLowerCase();
+        if (!out) return res.errno === 0;
+        if (out.includes("failure") || out.includes("error") || out.includes("exception")) {
+          return false;
+        }
+        if (out.includes("success") || out.includes("installed for user")) {
+          return true;
+        }
+        return res.errno === 0;
+      }
+
+      function isAlreadyMissingOutput(out) {
+        const lower = out.toLowerCase();
+        return lower.includes("not installed")
+          || lower.includes("unknown package")
+          || lower.includes("doesn't exist")
+          || lower.includes("does not exist");
+      }
+
+      function parsePmList(stdout) {
+        const set = new Set();
+        for (const raw of stdout.split(/\r?\n/)) {
+          const line = raw.trim();
+          if (line.startsWith("package:")) {
+            const pkg = line.slice(8).trim();
+            if (/^[a-zA-Z0-9._]+$/.test(pkg)) set.add(pkg);
+          }
+        }
+        return Array.from(set).sort();
+      }
+
+      function isSafePkgName(pkg) {
+        return /^[a-zA-Z0-9._]+$/.test(pkg);
+      }
+
+      function isProtected(pkg) {
+        return PROTECTED_PACKAGES.has(pkg);
+      }
+
+      function isWarnPkg(pkg) {
+        const lower = pkg.toLowerCase();
+        return WARN_PATTERNS.some((p) => lower.includes(p));
+      }
+
+      async function loadApps() {
+        if (state.loading) return;
+        state.loading = true;
+        state.selected.clear();
+        updateBottomBar();
+        el.summaryText.textContent = "正在读取应用列表...";
+        el.appList.innerHTML = `<div class="empty">正在读取设备应用信息，请稍候...</div>`;
+
+        if (!hasKsuBridge()) {
+          el.envBadge.textContent = "非 KSU 环境";
+          el.summaryText.textContent = "请在 KernelSU 管理器模块页点击【打开】使用";
+          el.appList.innerHTML = `<div class="empty">当前不是 KernelSU WebUI 运行环境。<br>刷入本模块后在 KernelSU 管理器 → 模块 → 点击【打开】即可使用。</div>`;
+          state.loading = false;
+          return;
+        }
+
+        el.envBadge.textContent = "KSU Root 已连接";
+
+        try {
+          const uid = await getCurrentUserId();
+          state.userId = uid;
+          let pkgNames = [];
+          if (state.tab === "removed") {
+            const [allSys, activeSys] = await Promise.all([
+              queryLivePackages(uid, "-s -u"),
+              queryLivePackages(uid, "-s")
+            ]);
+            const activeSet = new Set(activeSys);
+            pkgNames = allSys.filter((p) => !activeSet.has(p));
+          } else {
+            const flag = state.tab === "user" ? "-3" : "-s";
+            pkgNames = await queryLivePackages(uid, flag);
+          }
+
+          const infoMap = new Map();
+          if (pkgNames.length > 0) {
+            const infos = ksuGetPackagesInfo(pkgNames);
+            for (const info of infos) {
+              if (info && info.packageName) {
+                infoMap.set(info.packageName, info);
+              }
+            }
+          }
+
+          state.apps = pkgNames.map((pkg) => {
+            const info = infoMap.get(pkg);
+            const label = info && info.appLabel ? String(info.appLabel).trim() : pkg;
+            const versionName = info && info.versionName ? String(info.versionName).trim() : "";
+            return {
+              packageName: pkg,
+              appLabel: label || pkg,
+              versionName,
+              protected: isProtected(pkg),
+              warn: state.tab === "system" && isWarnPkg(pkg)
+            };
+          });
+
+          state.apps.sort((a, b) => a.appLabel.localeCompare(b.appLabel, "zh-CN"));
+          renderList();
+        } catch (err) {
+          el.summaryText.textContent = "读取失败";
+          el.appList.innerHTML = `<div class="empty">读取应用列表失败：${escapeHtml(String(err))}</div>`;
+        } finally {
+          state.loading = false;
+        }
+      }
+
+      function getFilteredApps() {
+        const kw = state.search.trim().toLowerCase();
+        if (!kw) return state.apps;
+        return state.apps.filter((a) =>
+          a.appLabel.toLowerCase().includes(kw) || a.packageName.toLowerCase().includes(kw)
+        );
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderList() {
+        const list = getFilteredApps();
+        const total = state.apps.length;
+        el.summaryText.textContent = state.search.trim()
+          ? `匹配 ${list.length} / 共 ${total} 个应用`
+          : `共 ${total} 个应用`;
+
+        if (list.length === 0) {
+          el.appList.innerHTML = `<div class="empty">${state.tab === "removed" ? "暂无已卸载的系统预装应用" : "没有匹配的应用"}</div>`;
+          updateBottomBar();
+          return;
+        }
+
+        const html = list.map((app) => {
+          const isSel = state.selected.has(app.packageName);
+          const cls = ["item", isSel ? "selected" : "", app.protected ? "locked" : ""].filter(Boolean).join(" ");
+          const firstChar = escapeHtml((app.appLabel || app.packageName).charAt(0).toUpperCase());
+          const iconHtml = state.tab === "removed"
+            ? `<span>${firstChar}</span>`
+            : `<img class="app-icon" src="ksu://icon/${encodeURIComponent(app.packageName)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><span style="display:none">${firstChar}</span>`;
+
+          let tagHtml = "";
+          if (app.protected) {
+            tagHtml = `<span class="tag tag-lock">系统核心</span>`;
+          } else if (app.warn) {
+            tagHtml = `<span class="tag tag-warn">谨慎删除</span>`;
+          } else if (app.versionName) {
+            tagHtml = `<span class="tag tag-ver">v${escapeHtml(app.versionName)}</span>`;
+          }
+
+          return `
+            <div class="${cls}" data-pkg="${escapeHtml(app.packageName)}">
+              <div class="chk">${isSel ? "✓" : ""}</div>
+              <div class="app-icon-wrap">${iconHtml}</div>
+              <div class="app-meta">
+                <div class="app-name">
+                  <span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(app.appLabel)}</span>
+                  ${tagHtml}
+                </div>
+                <div class="app-pkg">${escapeHtml(app.packageName)}</div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        el.appList.innerHTML = html;
+        updateBottomBar();
+      }
+
+      function updateBottomBar() {
+        const count = state.selected.size;
+        el.selCountText.textContent = `已选 ${count} 个应用`;
+        el.btnRunAction.disabled = count === 0 || state.running;
+
+        if (state.tab === "user") {
+          el.modeHintText.textContent = "第三方应用：Root 静默彻底卸载（pm uninstall）";
+          el.btnRunAction.textContent = count > 0 ? `批量卸载 (${count})` : "一键批量卸载";
+          el.btnRunAction.classList.remove("restore");
+        } else if (state.tab === "system") {
+          el.modeHintText.textContent = "系统预装：无损卸载当前用户（可随时恢复，不破坏分区）";
+          el.btnRunAction.textContent = count > 0 ? `批量卸预装 (${count})` : "批量卸载预装";
+          el.btnRunAction.classList.remove("restore");
+        } else {
+          el.modeHintText.textContent = "已卸预装：一键恢复为可用状态（install-existing）";
+          el.btnRunAction.textContent = count > 0 ? `批量恢复 (${count})` : "一键批量恢复";
+          el.btnRunAction.classList.add("restore");
+        }
+      }
+
+      function openConfirmModal() {
+        const pkgs = Array.from(state.selected);
+        if (pkgs.length === 0 || state.running) return;
+
+        const isRestore = state.tab === "removed";
+        const actionName = isRestore ? "恢复" : (state.tab === "system" ? "无损卸载预装" : "彻底卸载");
+        const appByPkg = new Map(state.apps.map((a) => [a.packageName, a]));
+
+        el.modalTitle.textContent = `确认${actionName} ${pkgs.length} 个应用`;
+        el.progressTrack.style.display = "none";
+        el.modalLog.style.display = "none";
+        el.modalLog.textContent = "";
+
+        const previewList = pkgs.map((p) => {
+          const a = appByPkg.get(p);
+          return `<div style="padding:3px 0;border-bottom:1px solid var(--border)"><strong>${escapeHtml(a?.appLabel || p)}</strong> <span style="font-size:11px;opacity:.75">(${escapeHtml(p)})</span></div>`;
+        }).join("");
+
+        el.modalBody.innerHTML = `<div style="margin-bottom:8px">即将对以下应用执行「${actionName}」：</div>${previewList}`;
+        el.modalActions.innerHTML = `
+          <button class="icon-btn" id="btnModalCancel">取消</button>
+          <button class="btn-primary ${isRestore ? "restore" : ""}" id="btnModalConfirm">立即执行 (${pkgs.length})</button>
+        `;
+
+        document.getElementById("btnModalCancel").onclick = () => closeModal();
+        document.getElementById("btnModalConfirm").onclick = () => executeBatch(pkgs);
+        el.modalMask.classList.add("open");
+      }
+
+      function closeModal() {
+        if (state.running) return;
+        el.modalMask.classList.remove("open");
+      }
+
+      async function executeBatch(pkgs) {
+        state.running = true;
+        updateBottomBar();
+        const isRestore = state.tab === "removed";
+        const isSystem = state.tab === "system";
+
+        el.modalTitle.textContent = isRestore ? "正在批量恢复..." : "正在批量静默卸载...";
+        el.modalBody.innerHTML = `正在处理 0 / ${pkgs.length}，请勿退出页面...`;
+        el.progressTrack.style.display = "block";
+        el.progressFill.style.width = "0%";
+        el.modalLog.style.display = "block";
+        el.modalLog.textContent = "";
+        el.modalActions.innerHTML = "";
+
+        let okCount = 0;
+        let skipGoneCount = 0;
+        let failCount = 0;
+        const removeFromList = new Set();
+        const uid = /^\d+$/.test(state.userId) ? state.userId : "0";
+
+        async function runFirstSuccess(commands) {
+          let lastRes = { errno: 1, stdout: "", stderr: "" };
+          for (const cmd of commands) {
+            const res = await ksuExec(cmd);
+            lastRes = res;
+            const out = `${res.stdout}\n${res.stderr}`.trim();
+            if (isCmdSuccess(res)) {
+              return { ok: true, missing: false, out, errno: res.errno };
+            }
+            if (isAlreadyMissingOutput(out)) {
+              return { ok: false, missing: true, out, errno: res.errno };
+            }
+          }
+          const finalOut = `${lastRes.stdout}\n${lastRes.stderr}`.trim();
+          return {
+            ok: false,
+            missing: isAlreadyMissingOutput(finalOut),
+            out: finalOut,
+            errno: lastRes.errno
+          };
+        }
+
+        for (let i = 0; i < pkgs.length; i++) {
+          const pkg = pkgs[i];
+          if (!isSafePkgName(pkg) || isProtected(pkg)) {
+            failCount++;
+            el.modalLog.textContent += `[跳过] ${pkg}（受保护或非法包名）\n`;
+            continue;
+          }
+
+          let commands;
+          if (isRestore) {
+            commands = [
+              `cmd package install-existing --user ${uid} ${pkg}`,
+              `pm install-existing --user ${uid} ${pkg}`,
+              `pm install-existing ${pkg}`
+            ];
+          } else if (isSystem) {
+            commands = [
+              `pm uninstall --user ${uid} ${pkg}`,
+              `cmd package uninstall --user ${uid} ${pkg}`
+            ];
+          } else {
+            commands = [
+              `pm uninstall ${pkg}`,
+              `pm uninstall --user ${uid} ${pkg}`,
+              `cmd package uninstall --user ${uid} ${pkg}`
+            ];
+          }
+
+          const result = await runFirstSuccess(commands);
+          if (result.ok) {
+            okCount++;
+            removeFromList.add(pkg);
+            el.modalLog.textContent += `[成功] ${pkg} -> ${result.out || "Success"}\n`;
+          } else if (!isRestore && result.missing) {
+            skipGoneCount++;
+            removeFromList.add(pkg);
+            el.modalLog.textContent += `[已清理] ${pkg} -> 系统中已不存在 (${result.out})\n`;
+          } else {
+            failCount++;
+            el.modalLog.textContent += `[失败] ${pkg} -> ${result.out || ("errno=" + result.errno)}\n`;
+          }
+
+          const pct = Math.round(((i + 1) * 100) / pkgs.length);
+          el.progressFill.style.width = `${pct}%`;
+          el.modalBody.textContent = `进度 ${i + 1} / ${pkgs.length}（成功 ${okCount}，已不存在 ${skipGoneCount}，失败 ${failCount}）`;
+          el.modalLog.scrollTop = el.modalLog.scrollHeight;
+        }
+
+        state.running = false;
+        state.apps = state.apps.filter((a) => !removeFromList.has(a.packageName));
+        for (const p of removeFromList) state.selected.delete(p);
+        renderList();
+
+        el.modalTitle.textContent = "批量处理完成";
+        el.modalBody.textContent = `全部处理完成：成功 ${okCount} 个，已不存在清理 ${skipGoneCount} 个，失败 ${failCount} 个。`;
+        el.modalActions.innerHTML = `<button class="btn-primary ${isRestore ? "restore" : ""}" id="btnModalDone">完成并刷新</button>`;
+        document.getElementById("btnModalDone").onclick = () => {
+          closeModal();
+          loadApps();
+        };
+      }
+
+      el.tabs.forEach((tabBtn) => {
+        tabBtn.addEventListener("click", () => {
+          if (state.loading || state.running) return;
+          const next = tabBtn.dataset.tab;
+          if (next === state.tab) return;
+          state.tab = next;
+          el.tabs.forEach((t) => t.classList.toggle("active", t === tabBtn));
+          loadApps();
+        });
+      });
+
+      el.searchInput.addEventListener("input", () => {
+        state.search = el.searchInput.value;
+        renderList();
+      });
+
+      el.btnRefresh.addEventListener("click", () => loadApps());
+
+      el.appList.addEventListener("click", (ev) => {
+        const card = ev.target.closest(".item");
+        if (!card || state.running) return;
+        const pkg = card.dataset.pkg;
+        if (!pkg || card.classList.contains("locked")) return;
+        if (state.selected.has(pkg)) state.selected.delete(pkg);
+        else state.selected.add(pkg);
+        card.classList.toggle("selected", state.selected.has(pkg));
+        card.querySelector(".chk").textContent = state.selected.has(pkg) ? "✓" : "";
+        updateBottomBar();
+      });
+
+      el.btnSelectFiltered.addEventListener("click", () => {
+        for (const app of getFilteredApps()) {
+          if (!app.protected) state.selected.add(app.packageName);
+        }
+        renderList();
+      });
+
+      el.btnInvertFiltered.addEventListener("click", () => {
+        for (const app of getFilteredApps()) {
+          if (app.protected) continue;
+          if (state.selected.has(app.packageName)) state.selected.delete(app.packageName);
+          else state.selected.add(app.packageName);
+        }
+        renderList();
+      });
+
+      el.btnClearSel.addEventListener("click", () => {
+        state.selected.clear();
+        renderList();
+      });
+
+      el.btnRunAction.addEventListener("click", openConfirmModal);
+
+      loadApps();
+    })();
+  </script>
+</body>
+</html>
